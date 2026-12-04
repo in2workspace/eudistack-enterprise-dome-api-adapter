@@ -9,7 +9,7 @@ plugins {
 }
 
 group = 'es.altia'
-version = '0.0.10'
+version = '0.1.0'
 
 jacoco {
 	toolVersion = "0.8.14"

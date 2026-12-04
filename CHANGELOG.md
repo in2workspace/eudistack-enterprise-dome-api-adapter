@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-04
+
 ### Added
 
 - **EUD-392 — un adaptador para varios entornos de DOME (multi-tenant)**: una sola instancia atiende `dome` (SBX) y `dome-dev2` (DEV2) con la configuración de cada uno. El tenant de cada petición sale de la cabecera `X-Tenant` que pone la distribución de CloudFront de cada tenant, nunca del `Host`: sin cabecera o con un valor mal formado responde `400` y con un tenant que el adaptador no atiende, `404` (`problem+json`); `/health`, `/prometheus` y `/springdoc` no lo necesitan. Cada tenant tiene su Issuer, su Verifier, su identidad de máquina (`did:key`, clave privada y LEARCredentialMachine) y sus destinatarios de los avisos de reintentos, en `app.tenants.<slug>` (YAML de EFS; la clave, por *placeholder* desde SSM). Todo se valida al arrancar.
