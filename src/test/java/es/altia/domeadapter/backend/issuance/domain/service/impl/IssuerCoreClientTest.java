@@ -22,12 +22,45 @@ import reactor.test.StepVerifier;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static es.altia.domeadapter.backend.shared.domain.util.TenantConstants.TENANT_CONTEXT_KEY;
+import static es.altia.domeadapter.backend.shared.infrastructure.config.TenantTestFixtures.appConfig;
+import static es.altia.domeadapter.backend.shared.infrastructure.config.TenantTestFixtures.legacyRegistry;
+import static es.altia.domeadapter.backend.shared.infrastructure.config.TenantTestFixtures.multiTenantRegistry;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class IssuerCoreClientTest {
+
+    @Test
+    void forward_legacyMode_callsTheConfiguredIssuer() {
+        ClientResponse cr = successResponse(envelope(successChannel("direct", "signed.credential.jwt", null)));
+        ArgumentCaptor<ClientRequest> request = ArgumentCaptor.forClass(ClientRequest.class);
+        when(exchangeFunction.exchange(request.capture())).thenReturn(Mono.just(cr));
+
+        StepVerifier.create(service.forward(buildRequest(), "token", "id-token")).expectNextCount(1).verifyComplete();
+
+        assertThat(request.getValue().url()).hasToString("https://issuer.example.com/api/v1/issuances");
+    }
+
+    @Test
+    void forward_multiTenant_callsTheIssuerOfTheRequestTenant() {
+        WebClient webClient = WebClient.builder().exchangeFunction(exchangeFunction).build();
+        IssuerCoreClient multi = new IssuerCoreClient(webClient, appConfig(multiTenantRegistry()));
+        ClientResponse cr = successResponse(envelope(successChannel("direct", "signed.credential.jwt", null)));
+        ArgumentCaptor<ClientRequest> request = ArgumentCaptor.forClass(ClientRequest.class);
+        when(exchangeFunction.exchange(request.capture())).thenReturn(Mono.just(cr));
+
+        StepVerifier.create(multi.forward(buildRequest(), "token", "id-token")
+                        .contextWrite(ctx -> ctx.put(TENANT_CONTEXT_KEY, "dome-dev2")))
+                .expectNextCount(1)
+                .verifyComplete();
+
+        assertThat(request.getValue().url())
+                .hasToString("https://issuer.dome-marketplace-dev2.org/issuer/api/v1/issuances");
+    }
+
 
     @Mock
     private ExchangeFunction exchangeFunction;
@@ -37,7 +70,7 @@ class IssuerCoreClientTest {
     @BeforeEach
     void setUp() {
         WebClient webClient = WebClient.builder().exchangeFunction(exchangeFunction).build();
-        service = new IssuerCoreClient(webClient);
+        service = new IssuerCoreClient(webClient, appConfig(legacyRegistry()));
     }
 
     @Test

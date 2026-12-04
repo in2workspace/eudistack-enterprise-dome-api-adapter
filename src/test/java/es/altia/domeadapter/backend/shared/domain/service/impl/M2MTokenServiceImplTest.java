@@ -1,110 +1,126 @@
 package es.altia.domeadapter.backend.shared.domain.service.impl;
 
+import com.nimbusds.jose.jwk.ECKey;
 import es.altia.domeadapter.backend.shared.domain.model.dto.VerifierOauth2AccessToken;
 import es.altia.domeadapter.backend.shared.domain.service.JWTService;
 import es.altia.domeadapter.backend.shared.domain.service.VerifierService;
-import es.altia.domeadapter.backend.shared.infrastructure.config.AppConfig;
-import org.junit.jupiter.api.BeforeEach;
+import es.altia.domeadapter.backend.shared.infrastructure.config.TenantSettingsRegistry;
+import es.altia.domeadapter.backend.shared.infrastructure.crypto.CryptoComponent;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InjectMocks;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
-import java.util.Base64;
 import java.util.Map;
 import java.util.stream.Collectors;
 
-import static org.mockito.Mockito.*;
 import static es.altia.domeadapter.backend.shared.domain.util.Constants.CLIENT_ASSERTION_TYPE_VALUE;
-import static org.assertj.core.api.AssertionsForInterfaceTypes.assertThat;
+import static es.altia.domeadapter.backend.shared.domain.util.TenantConstants.TENANT_CONTEXT_KEY;
+import static es.altia.domeadapter.backend.shared.infrastructure.config.TenantTestFixtures.appConfig;
+import static es.altia.domeadapter.backend.shared.infrastructure.config.TenantTestFixtures.legacyRegistry;
+import static es.altia.domeadapter.backend.shared.infrastructure.config.TenantTestFixtures.multiTenantRegistry;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
-@ExtendWith(MockitoExtension.class)
 class M2MTokenServiceImplTest {
 
-    @Mock private JWTService jwtService;
-    @Mock private AppConfig appConfig;
-    @Mock private VerifierService verifierService;
+    private final JWTService jwtService = mock(JWTService.class);
+    private final VerifierService verifierService = mock(VerifierService.class);
 
-    @InjectMocks
-    private M2MTokenServiceImpl m2mTokenService;
+    private M2MTokenServiceImpl service(TenantSettingsRegistry registry, CryptoComponent crypto) {
+        when(jwtService.generateJWT(anyString(), any(ECKey.class))).thenReturn("signed-jwt-token");
+        when(verifierService.performTokenRequest(anyString())).thenReturn(Mono.just(
+                VerifierOauth2AccessToken.builder().accessToken("token").build()));
+        return new M2MTokenServiceImpl(jwtService, appConfig(registry), verifierService, crypto);
+    }
 
-    private static final String CLIENT_ID = "did:key:zABC123";
-    private static final String VERIFIER_URL = "https://verifier.example.com";
-    private static final String JWT_CREDENTIAL_BASE64 =
-            Base64.getEncoder().encodeToString("fake-vc-jwt-string".getBytes());
-
-    @BeforeEach
-    void setUp() {
-        when(appConfig.getCredentialSubjectDidKey()).thenReturn(CLIENT_ID);
-        when(appConfig.getVerifierUrl()).thenReturn(VERIFIER_URL);
-        when(appConfig.getJwtCredential()).thenReturn(JWT_CREDENTIAL_BASE64);
-        when(jwtService.generateJWT(anyString())).thenReturn("signed-jwt-token");
+    private static Map<String, String> form(String body) {
+        return Arrays.stream(body.split("&"))
+                .map(param -> param.split("=", 2))
+                .collect(Collectors.toMap(
+                        param -> URLDecoder.decode(param[0], StandardCharsets.UTF_8),
+                        param -> URLDecoder.decode(param[1], StandardCharsets.UTF_8)));
     }
 
     @Test
     void getM2MToken_happyPath_returnsAccessToken() {
-        VerifierOauth2AccessToken expectedToken = VerifierOauth2AccessToken.builder()
-                .accessToken("m2m-access-token")
-                .tokenType("Bearer")
-                .expiresIn("3600")
-                .build();
-        when(verifierService.performTokenRequest(anyString())).thenReturn(Mono.just(expectedToken));
+        TenantSettingsRegistry registry = legacyRegistry();
+        M2MTokenServiceImpl m2m = service(registry, new CryptoComponent(registry));
 
-        StepVerifier.create(m2mTokenService.getM2MToken())
-                .expectNext(expectedToken)
+        StepVerifier.create(m2m.getM2MToken())
+                .assertNext(t -> assertThat(t.accessToken()).isEqualTo("token"))
                 .verifyComplete();
     }
 
     @Test
     void getM2MToken_buildsTwoJwts_vpTokenAndClientAssertion() {
-        when(verifierService.performTokenRequest(anyString())).thenReturn(Mono.just(
-                VerifierOauth2AccessToken.builder().accessToken("token").build()
-        ));
+        TenantSettingsRegistry registry = legacyRegistry();
+        service(registry, new CryptoComponent(registry)).getM2MToken().block();
 
-        m2mTokenService.getM2MToken().block();
-
-        verify(jwtService, times(2)).generateJWT(anyString());
+        verify(jwtService, times(2)).generateJWT(anyString(), any(ECKey.class));
     }
 
     @Test
     void getM2MToken_formBodyContainsRequiredParams() {
-        when(verifierService.performTokenRequest(anyString())).thenReturn(Mono.just(
-                VerifierOauth2AccessToken.builder().accessToken("token").build()
-        ));
-
-        m2mTokenService.getM2MToken().block();
+        TenantSettingsRegistry registry = legacyRegistry();
+        service(registry, new CryptoComponent(registry)).getM2MToken().block();
 
         ArgumentCaptor<String> bodyCaptor = ArgumentCaptor.forClass(String.class);
         verify(verifierService).performTokenRequest(bodyCaptor.capture());
-
-        Map<String, String> formParams = Arrays.stream(bodyCaptor.getValue().split("&"))
-                .map(param -> param.split("=", 2))
-                .collect(Collectors.toMap(
-                        param -> URLDecoder.decode(param[0], StandardCharsets.UTF_8),
-                        param -> URLDecoder.decode(param[1], StandardCharsets.UTF_8)
-                ));
-
-        assertThat(formParams)
+        assertThat(form(bodyCaptor.getValue()))
                 .containsEntry("grant_type", "client_credentials")
-                .containsEntry("client_id", CLIENT_ID)
+                .containsEntry("client_id", "did:key:zlegacy")
                 .containsEntry("client_assertion_type", CLIENT_ASSERTION_TYPE_VALUE)
                 .containsEntry("client_assertion", "signed-jwt-token");
     }
 
     @Test
+    void getM2MToken_multiTenant_usesTheIdentityOfTheRequestTenant() {
+        TenantSettingsRegistry registry = multiTenantRegistry();
+        CryptoComponent crypto = new CryptoComponent(registry);
+
+        service(registry, crypto).getM2MToken()
+                .contextWrite(ctx -> ctx.put(TENANT_CONTEXT_KEY, "dome-dev2"))
+                .block();
+
+        ArgumentCaptor<String> bodyCaptor = ArgumentCaptor.forClass(String.class);
+        verify(verifierService).performTokenRequest(bodyCaptor.capture());
+        assertThat(form(bodyCaptor.getValue())).containsEntry("client_id", "did:key:zdev2");
+
+        ArgumentCaptor<String> payloads = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<ECKey> keys = ArgumentCaptor.forClass(ECKey.class);
+        verify(jwtService, times(2)).generateJWT(payloads.capture(), keys.capture());
+        assertThat(keys.getAllValues()).allMatch(k -> k.equals(crypto.signingKey("dome-dev2")));
+        assertThat(payloads.getAllValues())
+                .anyMatch(p -> p.contains("https://verifier.dome-marketplace-dev2.org/verifier"))
+                .noneMatch(p -> p.contains("dome-marketplace-sbx"));
+    }
+
+    @Test
+    void getM2MToken_multiTenant_withoutTenant_fails() {
+        TenantSettingsRegistry registry = multiTenantRegistry();
+
+        StepVerifier.create(service(registry, new CryptoComponent(registry)).getM2MToken())
+                .expectError(IllegalStateException.class)
+                .verify();
+    }
+
+    @Test
     void getM2MToken_whenVerifierFails_propagatesError() {
+        TenantSettingsRegistry registry = legacyRegistry();
+        M2MTokenServiceImpl m2m = service(registry, new CryptoComponent(registry));
         when(verifierService.performTokenRequest(anyString()))
                 .thenReturn(Mono.error(new RuntimeException("verifier unavailable")));
 
-        StepVerifier.create(m2mTokenService.getM2MToken())
+        StepVerifier.create(m2m.getM2MToken())
                 .expectError(RuntimeException.class)
                 .verify();
     }

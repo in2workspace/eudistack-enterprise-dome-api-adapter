@@ -52,10 +52,9 @@ import static es.altia.domeadapter.backend.shared.domain.util.Constants.DID_KEY;
 public class JWTServiceImpl implements JWTService {
 
     private final ObjectMapper objectMapper;
-    private final ECKey ecKey;
 
     @Override
-    public String generateJWT(String payload) {
+    public String generateJWT(String payload, ECKey ecKey) {
         try {
             JWSHeader jwsHeader = new JWSHeader.Builder(JWSAlgorithm.ES256)
                     .keyID(ecKey.getKeyID())

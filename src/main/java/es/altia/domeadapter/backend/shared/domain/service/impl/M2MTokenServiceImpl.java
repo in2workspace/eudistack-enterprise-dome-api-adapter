@@ -2,11 +2,14 @@ package es.altia.domeadapter.backend.shared.domain.service.impl;
 
 import java.util.*;
 import com.nimbusds.jose.Payload;
+import com.nimbusds.jose.jwk.ECKey;
 import es.altia.domeadapter.backend.shared.domain.model.dto.VerifierOauth2AccessToken;
+import es.altia.domeadapter.backend.shared.domain.model.tenant.TenantSettings;
 import es.altia.domeadapter.backend.shared.domain.service.JWTService;
 import es.altia.domeadapter.backend.shared.domain.service.M2MTokenService;
 import es.altia.domeadapter.backend.shared.domain.service.VerifierService;
 import es.altia.domeadapter.backend.shared.infrastructure.config.AppConfig;
+import es.altia.domeadapter.backend.shared.infrastructure.crypto.CryptoComponent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.oauth2.core.endpoint.OAuth2ParameterNames;
@@ -29,19 +32,22 @@ public class M2MTokenServiceImpl implements M2MTokenService {
     private final JWTService jwtService;
     private final AppConfig appConfig;
     private final VerifierService verifierService;
+    private final CryptoComponent cryptoComponent;
 
+    /** Token of the machine identity of the current tenant, from that tenant's Verifier (EUD-392). */
     @Override
     public Mono<VerifierOauth2AccessToken> getM2MToken() {
-        return Mono.fromCallable(this::getM2MFormUrlEncodeBodyValue)
+        return appConfig.currentTenant()
+                .map(this::getM2MFormUrlEncodeBodyValue)
                 .flatMap(verifierService::performTokenRequest);
     }
 
-    private String getM2MFormUrlEncodeBodyValue() {
+    private String getM2MFormUrlEncodeBodyValue(TenantSettings tenant) {
         Map<String, String> parameters = new LinkedHashMap<>();
         parameters.put(OAuth2ParameterNames.GRANT_TYPE, CLIENT_CREDENTIALS_GRANT_TYPE_VALUE);
-        parameters.put(OAuth2ParameterNames.CLIENT_ID, appConfig.getCredentialSubjectDidKey());
+        parameters.put(OAuth2ParameterNames.CLIENT_ID, tenant.credentialSubjectDidKey());
         parameters.put(OAuth2ParameterNames.CLIENT_ASSERTION_TYPE, CLIENT_ASSERTION_TYPE_VALUE);
-        parameters.put(OAuth2ParameterNames.CLIENT_ASSERTION, createClientAssertion());
+        parameters.put(OAuth2ParameterNames.CLIENT_ASSERTION, createClientAssertion(tenant));
 
         return parameters.entrySet()
                 .stream()
@@ -53,9 +59,10 @@ public class M2MTokenServiceImpl implements M2MTokenService {
         return URLEncoder.encode(value, StandardCharsets.UTF_8);
     }
 
-    private String createClientAssertion() {
-        String vcMachineString = getVCinJWTDecodedFromBase64();
-        String clientId = appConfig.getCredentialSubjectDidKey();
+    private String createClientAssertion(TenantSettings tenant) {
+        var signingKey = cryptoComponent.signingKey(tenant.tenant());
+        String vcMachineString = getVCinJWTDecodedFromBase64(tenant.jwtCredential());
+        String clientId = tenant.credentialSubjectDidKey();
 
         Instant issueTime = Instant.now();
         long iat = issueTime.toEpochMilli();
@@ -64,7 +71,7 @@ public class M2MTokenServiceImpl implements M2MTokenService {
                 ChronoUnit.valueOf(CLIENT_ASSERTION_EXPIRATION_TIME_UNIT)
         ).toEpochMilli();
 
-        String vpTokenJWTString = createVPTokenJWT(vcMachineString, clientId, iat, exp);
+        String vpTokenJWTString = createVPTokenJWT(vcMachineString, clientId, iat, exp, signingKey);
 
         String vpTokenJWTBase64 = Base64.getEncoder()
                 .encodeToString(vpTokenJWTString.getBytes(StandardCharsets.UTF_8));
@@ -72,17 +79,18 @@ public class M2MTokenServiceImpl implements M2MTokenService {
         Payload payload = new Payload(Map.of(
                 "sub", clientId,
                 "iss", clientId,
-                "aud", appConfig.getVerifierUrl(),
+                "aud", tenant.verifierUrl(),
                 "iat", iat,
                 "exp", exp,
                 "jti", UUID.randomUUID(),
                 "vp_token", vpTokenJWTBase64
         ));
 
-        return jwtService.generateJWT(payload.toString());
+        return jwtService.generateJWT(payload.toString(), signingKey);
     }
 
-    private String createVPTokenJWT(String vcMachineString, String clientId, long iat, long exp) {
+    private String createVPTokenJWT(String vcMachineString, String clientId, long iat, long exp,
+                                    ECKey signingKey) {
         Map<String, Object> vp = createVP(vcMachineString, clientId);
 
         Payload payload = new Payload(Map.of(
@@ -95,7 +103,7 @@ public class M2MTokenServiceImpl implements M2MTokenService {
                 "vp", vp
         ));
 
-        return jwtService.generateJWT(payload.toString());
+        return jwtService.generateJWT(payload.toString(), signingKey);
     }
 
     private Map<String, Object> createVP(String vcMachineString, String clientId) {
@@ -108,8 +116,7 @@ public class M2MTokenServiceImpl implements M2MTokenService {
         );
     }
 
-    private String getVCinJWTDecodedFromBase64() {
-        String vcTokenBase64 = appConfig.getJwtCredential();
+    private String getVCinJWTDecodedFromBase64(String vcTokenBase64) {
         byte[] vcTokenDecoded = Base64.getDecoder().decode(vcTokenBase64);
         return new String(vcTokenDecoded);
     }

@@ -3,6 +3,7 @@ package es.altia.domeadapter.backend.issuance.domain.service.impl;
 import es.altia.domeadapter.backend.issuance.domain.service.IssuerCoreClientPort;
 import es.altia.domeadapter.backend.shared.domain.model.dto.IssuerPreSubmittedCredentialDataRequest;
 import es.altia.domeadapter.backend.shared.domain.model.dto.IssuanceResponse;
+import es.altia.domeadapter.backend.shared.infrastructure.config.AppConfig;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
@@ -22,7 +23,8 @@ import static es.altia.domeadapter.backend.shared.domain.util.EndpointsConstants
 @RequiredArgsConstructor
 public class IssuerCoreClient implements IssuerCoreClientPort {
 
-    private final WebClient issuerWebClient;
+    private final WebClient commonWebClient;
+    private final AppConfig appConfig;
 
     @Override
     public Mono<IssuanceResponse> forward(IssuerPreSubmittedCredentialDataRequest request, String bearerToken, String idToken) {
@@ -31,9 +33,10 @@ public class IssuerCoreClient implements IssuerCoreClientPort {
                 request.delivery(),
                 request.email());
 
-        return issuerWebClient
+        // The tenant reaches the Issuer through its public URL: CloudFront sets X-Tenant (EUD-392 P-13).
+        return appConfig.currentTenant().flatMap(tenant -> commonWebClient
                 .post()
-                .uri(ISSUANCES_PATH)
+                .uri(tenant.issuerUrl() + ISSUANCES_PATH)
                 .contentType(MediaType.APPLICATION_JSON)
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + bearerToken)
                 .header("X-ID-Token", idToken)
@@ -54,7 +57,7 @@ public class IssuerCoreClient implements IssuerCoreClientPort {
                                             StandardCharsets.UTF_8
                                     )
                             ));
-                });
+                }));
     }
 
     // Translates the Issuer's per-channel envelope (EUD-167 D-5/D-6) into the adapter's own flat

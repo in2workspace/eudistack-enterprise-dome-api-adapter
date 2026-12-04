@@ -71,7 +71,7 @@ class JWTServiceImplTest {
 
         JWTCreationException exception = assertThrows(
                 JWTCreationException.class,
-                () -> jwtService.generateJWT(payload)
+                () -> jwtService.generateJWT(payload, ecKey)
         );
 
         assertEquals("Error creating JWT", exception.getMessage());

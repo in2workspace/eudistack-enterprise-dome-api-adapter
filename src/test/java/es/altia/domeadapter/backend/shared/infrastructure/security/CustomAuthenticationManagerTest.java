@@ -5,9 +5,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nimbusds.jwt.SignedJWT;
 import es.altia.domeadapter.backend.shared.domain.service.JWTService;
 import es.altia.domeadapter.backend.shared.domain.service.VerifierService;
-import es.altia.domeadapter.backend.shared.infrastructure.config.AppConfig;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.authentication.AuthenticationServiceException;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -24,10 +24,14 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.Map;
 
+import static es.altia.domeadapter.backend.shared.domain.util.TenantConstants.TENANT_CONTEXT_KEY;
+import static es.altia.domeadapter.backend.shared.infrastructure.config.TenantTestFixtures.appConfig;
+import static es.altia.domeadapter.backend.shared.infrastructure.config.TenantTestFixtures.legacyRegistry;
+import static es.altia.domeadapter.backend.shared.infrastructure.config.TenantTestFixtures.multiTenantRegistry;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -38,9 +42,6 @@ class CustomAuthenticationManagerTest {
 
     @Mock
     private VerifierService verifierService;
-
-    @Mock
-    private AppConfig appConfig;
 
     @Mock
     private JWTService jwtService;
@@ -54,12 +55,75 @@ class CustomAuthenticationManagerTest {
         authenticationManager = new CustomAuthenticationManager(
                 verifierService,
                 objectMapper,
-                appConfig,
+                appConfig(legacyRegistry()),
                 jwtService
         );
+    }
 
-        lenient().when(appConfig.getVerifierUrl()).thenReturn(VERIFIER_URL);
-        lenient().when(appConfig.getIssuerUrl()).thenReturn(EXTERNAL_ISSUER_URL);
+    // --- EUD-392 AC-12: a token of one tenant is not accepted for another ---------------------
+
+    private static final String SBX_VERIFIER = "https://verifier.dome-marketplace-sbx.org/verifier";
+    private static final String DEV2_VERIFIER = "https://verifier.dome-marketplace-dev2.org/verifier";
+
+    private CustomAuthenticationManager multiTenantManager() {
+        return new CustomAuthenticationManager(verifierService, new ObjectMapper(),
+                appConfig(multiTenantRegistry()), jwtService);
+    }
+
+    private static String machineToken(String issuer) {
+        return buildJwt(Map.of(
+                "iss", issuer,
+                "sub", "did:example:machine-1",
+                "iat", Instant.now().minusSeconds(60).getEpochSecond(),
+                "exp", Instant.now().plusSeconds(3600).getEpochSecond(),
+                "vc", Map.of("type", new String[]{"VerifiableCredential", "LEARCredentialMachine"})));
+    }
+
+    @Test
+    void multiTenant_acceptsATokenOfTheVerifierOfTheRequestTenant() {
+        String token = machineToken(DEV2_VERIFIER);
+        when(verifierService.verifyToken(token)).thenReturn(Mono.empty());
+        when(jwtService.resolvePrincipal(any(Jwt.class))).thenReturn("did:example:machine-1");
+
+        StepVerifier.create(multiTenantManager()
+                        .authenticate(new TestingAuthenticationToken("ignored", token))
+                        .contextWrite(ctx -> ctx.put(TENANT_CONTEXT_KEY, "dome-dev2")))
+                .assertNext(auth -> assertThat(auth.getName()).isEqualTo("did:example:machine-1"))
+                .verifyComplete();
+    }
+
+    @Test
+    void multiTenant_rejectsAnSbxTokenForDomeDev2() {
+        String token = machineToken(SBX_VERIFIER);
+
+        StepVerifier.create(multiTenantManager()
+                        .authenticate(new TestingAuthenticationToken("ignored", token))
+                        .contextWrite(ctx -> ctx.put(TENANT_CONTEXT_KEY, "dome-dev2")))
+                .expectError(BadCredentialsException.class)
+                .verify();
+        verifyNoInteractions(verifierService);
+    }
+
+    @Test
+    void multiTenant_rejectsADev2TokenForDome() {
+        String token = machineToken(DEV2_VERIFIER);
+
+        StepVerifier.create(multiTenantManager()
+                        .authenticate(new TestingAuthenticationToken("ignored", token))
+                        .contextWrite(ctx -> ctx.put(TENANT_CONTEXT_KEY, "dome")))
+                .expectError(BadCredentialsException.class)
+                .verify();
+        verifyNoInteractions(verifierService);
+    }
+
+    @Test
+    void multiTenant_withoutTenant_failsClosed() {
+        String token = machineToken(SBX_VERIFIER);
+
+        StepVerifier.create(multiTenantManager().authenticate(new TestingAuthenticationToken("ignored", token)))
+                .expectError(AuthenticationServiceException.class)
+                .verify();
+        verifyNoInteractions(verifierService);
     }
 
     @Test

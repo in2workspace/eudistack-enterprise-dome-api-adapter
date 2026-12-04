@@ -63,17 +63,8 @@ public class AppConfig {
         return tenantSettingsRegistry;
     }
 
-    public String getVerifierUrl() {
-        return configAdapter.getConfiguration(appProperties.verifierUrl());
-    }
-
     public String getMailFrom() {
         return configAdapter.getConfiguration(appProperties.mail().from());
-    }
-
-    /** URL of the external issuer — used to forward requests and to validate issuer-signed tokens. */
-    public String getIssuerUrl() {
-        return configAdapter.getConfiguration(appProperties.issuerUrl());
     }
 
     public String getDefaultLang() {
@@ -82,18 +73,6 @@ public class AppConfig {
 
     public String getConfigSource() {
         return configAdapter.getConfiguration(appProperties.configSource());
-    }
-
-    public String getCredentialSubjectDidKey() {
-        return adapterIdentityProperties.credentialSubjectDidKey();
-    }
-
-    public String getJwtCredential() {
-        return adapterIdentityProperties.jwtCredential();
-    }
-
-    public String getCryptoPrivateKey() {
-        return adapterIdentityProperties.crypto().privateKey();
     }
 
     public String getLabelUploadCertifierEmail() {
