@@ -1,5 +1,23 @@
 ## [Unreleased]
 
+### Added
+
+- **EUD-392 — un adaptador para varios entornos de DOME (multi-tenant)**: una sola instancia atiende `dome` (SBX) y `dome-dev2` (DEV2) con la configuración de cada uno. El tenant de cada petición sale de la cabecera `X-Tenant` que pone la distribución de CloudFront de cada tenant, nunca del `Host`: sin cabecera o con un valor mal formado responde `400` y con un tenant que el adaptador no atiende, `404` (`problem+json`); `/health`, `/prometheus` y `/springdoc` no lo necesitan. Cada tenant tiene su Issuer, su Verifier, su identidad de máquina (`did:key`, clave privada y LEARCredentialMachine) y sus destinatarios de los avisos de reintentos, en `app.tenants.<slug>` (YAML de EFS; la clave, por *placeholder* desde SSM). Todo se valida al arrancar.
+- Migración `V3`: columna `tenant_id` en `dome_adapter.procedure_retry`. Las filas que ya existían pasan al tenant heredado (`APP_LEGACY_TENANT`, por defecto `dome`) y la clave única pasa a ser `(tenant_id, credential_id, action_type)`.
+- Test de repositorio contra PostgreSQL real (Testcontainers, `org.testcontainers:postgresql` en test): migración de filas antiguas y aislamiento entre dos tenants.
+
+### Changed
+
+- Sin `app.tenants` el adaptador funciona como antes, con un solo tenant (`app.legacy-tenant`, por defecto `dome`) construido con las variables actuales: DEV y PRO no cambian su configuración.
+- Un token solo se acepta si su `iss` es el Verifier o el Issuer del tenant de la petición: un token de otro entorno de DOME da `401` aunque lo firme el mismo Verifier de STG. Las claves del Verifier (JWKS) se guardan por `jwks_uri`, no en un único campo.
+- Un solo `WebClient` con URL absolutas por tenant en lugar de los clientes con URL base fija del Issuer y del Verifier. `JWTService.generateJWT` recibe la clave del tenant; `CryptoConfig` desaparece y `CryptoComponent` guarda una clave por tenant.
+- El planificador de reintentos recorre los tenants uno detrás de otro, cada uno con su contexto; el fallo de uno no para a los demás. Todas las consultas de reintentos filtran por tenant.
+- El idioma de los correos sigue siendo global (`app.default-lang`).
+
+### Fixed
+
+- La subida inicial de la credencial de etiqueta, que corre fuera de la petición, conserva el tenant de la petición. Sin ello no sabría con qué identidad, reintentos y correos trabajar.
+
 ## [0.0.10] - 2026-11-18
 
 ### Fixed
