@@ -32,6 +32,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
 
+import static es.altia.domeadapter.backend.shared.infrastructure.config.TenantTestFixtures.appConfig;
+import static es.altia.domeadapter.backend.shared.infrastructure.config.TenantTestFixtures.legacyRegistry;
+import static es.altia.domeadapter.backend.shared.infrastructure.config.TenantTestFixtures.multiTenantRegistry;
+import static es.altia.domeadapter.backend.shared.domain.util.TenantConstants.TENANT_CONTEXT_KEY;
 import static org.mockito.ArgumentMatchers.*;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.*;
@@ -45,10 +49,11 @@ class ProcedureRetryServiceImplTest {
     @Mock private CredentialDeliveryService credentialDeliveryService;
     @Mock private M2MTokenService m2mTokenService;
     @Mock private EmailService emailService;
-    @Mock private AppConfig appConfig;
+    private final AppConfig appConfig = appConfig(legacyRegistry());
 
     private ProcedureRetryServiceImpl service;
 
+    private static final String TENANT = "dome";
     private static final UUID CREDENTIAL_UUID = UUID.fromString("11111111-1111-1111-1111-111111111111");
     private static final String CRED_ID = "cred-123";
     private static final String PROD_SPEC_ID = "prod-spec-456";
@@ -105,7 +110,7 @@ class ProcedureRetryServiceImplTest {
 
     @Test
     void retryAction_recordNotFound_throwsProcedureRetryRecordNotFoundException() {
-        when(procedureRetryRepository.findByCredentialIdAndActionType(CREDENTIAL_UUID, ActionType.UPLOAD_LABEL_TO_RESPONSE_URI))
+        when(procedureRetryRepository.findByTenantIdAndCredentialIdAndActionType(TENANT, CREDENTIAL_UUID, ActionType.UPLOAD_LABEL_TO_RESPONSE_URI))
                 .thenReturn(Mono.empty());
 
         StepVerifier.create(service.retryAction(CREDENTIAL_UUID, ActionType.UPLOAD_LABEL_TO_RESPONSE_URI))
@@ -116,7 +121,7 @@ class ProcedureRetryServiceImplTest {
     @Test
     void retryAction_recordNotPending_throwsInvalidRetryStatusException() {
         ProcedureRetry completed = buildRetryRecord(RetryStatus.COMPLETED, 3, "{}");
-        when(procedureRetryRepository.findByCredentialIdAndActionType(CREDENTIAL_UUID, ActionType.UPLOAD_LABEL_TO_RESPONSE_URI))
+        when(procedureRetryRepository.findByTenantIdAndCredentialIdAndActionType(TENANT, CREDENTIAL_UUID, ActionType.UPLOAD_LABEL_TO_RESPONSE_URI))
                 .thenReturn(Mono.just(completed));
 
         StepVerifier.create(service.retryAction(CREDENTIAL_UUID, ActionType.UPLOAD_LABEL_TO_RESPONSE_URI))
@@ -127,12 +132,12 @@ class ProcedureRetryServiceImplTest {
     @Test
     void retryAction_pendingRecord_executesDeliveryAndMarksCompleted() {
         ProcedureRetry retryRecord = buildRetryRecord(RetryStatus.PENDING, 0, buildPayloadJson());
-        when(procedureRetryRepository.findByCredentialIdAndActionType(CREDENTIAL_UUID, ActionType.UPLOAD_LABEL_TO_RESPONSE_URI))
+        when(procedureRetryRepository.findByTenantIdAndCredentialIdAndActionType(TENANT, CREDENTIAL_UUID, ActionType.UPLOAD_LABEL_TO_RESPONSE_URI))
                 .thenReturn(Mono.just(retryRecord));
         when(m2mTokenService.getM2MToken()).thenReturn(Mono.just(M2M_TOKEN));
         when(credentialDeliveryService.deliverLabelToResponseUri(anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(Mono.just(ResponseUriDeliveryResult.success()));
-        when(procedureRetryRepository.markAsCompleted(CREDENTIAL_UUID, ActionType.UPLOAD_LABEL_TO_RESPONSE_URI))
+        when(procedureRetryRepository.markAsCompleted(TENANT, CREDENTIAL_UUID, ActionType.UPLOAD_LABEL_TO_RESPONSE_URI))
                 .thenReturn(Mono.just(1));
         when(emailService.sendCertificationUploaded(anyString(), anyString(), anyString()))
                 .thenReturn(Mono.empty());
@@ -141,20 +146,20 @@ class ProcedureRetryServiceImplTest {
                 .verifyComplete();
 
         verify(credentialDeliveryService).deliverLabelToResponseUri(RESPONSE_URI, SIGNED_VC, CRED_ID, ACCESS_TOKEN);
-        verify(procedureRetryRepository).markAsCompleted(CREDENTIAL_UUID, ActionType.UPLOAD_LABEL_TO_RESPONSE_URI);
+        verify(procedureRetryRepository).markAsCompleted(TENANT, CREDENTIAL_UUID, ActionType.UPLOAD_LABEL_TO_RESPONSE_URI);
     }
 
     // ── markRetryAsCompleted ──────────────────────────────────────────────
 
     @Test
     void markRetryAsCompleted_delegatesToRepository() {
-        when(procedureRetryRepository.markAsCompleted(CREDENTIAL_UUID, ActionType.UPLOAD_LABEL_TO_RESPONSE_URI))
+        when(procedureRetryRepository.markAsCompleted(TENANT, CREDENTIAL_UUID, ActionType.UPLOAD_LABEL_TO_RESPONSE_URI))
                 .thenReturn(Mono.just(1));
 
         StepVerifier.create(service.markRetryAsCompleted(CREDENTIAL_UUID, ActionType.UPLOAD_LABEL_TO_RESPONSE_URI))
                 .verifyComplete();
 
-        verify(procedureRetryRepository).markAsCompleted(CREDENTIAL_UUID, ActionType.UPLOAD_LABEL_TO_RESPONSE_URI);
+        verify(procedureRetryRepository).markAsCompleted(TENANT, CREDENTIAL_UUID, ActionType.UPLOAD_LABEL_TO_RESPONSE_URI);
     }
 
     // ── markRetryAsExhausted ──────────────────────────────────────────────
@@ -162,25 +167,23 @@ class ProcedureRetryServiceImplTest {
     @Test
     void markRetryAsExhausted_withOldRecords_marksThemAndSendsNotifications(){
         ProcedureRetry retryRecord = buildRetryRecord(RetryStatus.PENDING, 5, buildPayloadJson());
-        when(procedureRetryRepository.findPendingRecordsOlderThan(any(Instant.class)))
+        when(procedureRetryRepository.findPendingRecordsOlderThan(eq(TENANT), any(Instant.class)))
                 .thenReturn(Flux.just(retryRecord));
-        when(procedureRetryRepository.markAsExhausted(CREDENTIAL_UUID, ActionType.UPLOAD_LABEL_TO_RESPONSE_URI))
+        when(procedureRetryRepository.markAsExhausted(TENANT, CREDENTIAL_UUID, ActionType.UPLOAD_LABEL_TO_RESPONSE_URI))
                 .thenReturn(Mono.just(1));
-        when(appConfig.getLabelUploadCertifierEmail()).thenReturn("certifier@example.com");
-        when(appConfig.getLabelUploadMarketplaceEmail()).thenReturn("marketplace@example.com");
         when(emailService.sendResponseUriExhausted(anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(Mono.empty());
 
         StepVerifier.create(service.markRetryAsExhausted(Duration.ofDays(1)))
                 .verifyComplete();
 
-        verify(procedureRetryRepository).markAsExhausted(CREDENTIAL_UUID, ActionType.UPLOAD_LABEL_TO_RESPONSE_URI);
+        verify(procedureRetryRepository).markAsExhausted(TENANT, CREDENTIAL_UUID, ActionType.UPLOAD_LABEL_TO_RESPONSE_URI);
         verify(emailService, times(2)).sendResponseUriExhausted(anyString(), anyString(), anyString(), anyString());
     }
 
     @Test
     void markRetryAsExhausted_withNullThreshold_usesDefaultAndCompletes() {
-        when(procedureRetryRepository.findPendingRecordsOlderThan(any(Instant.class)))
+        when(procedureRetryRepository.findPendingRecordsOlderThan(eq(TENANT), any(Instant.class)))
                 .thenReturn(Flux.empty());
 
         StepVerifier.create(service.markRetryAsExhausted((Duration) null))
@@ -189,20 +192,79 @@ class ProcedureRetryServiceImplTest {
 
     @Test
     void markRetryAsExhausted_noOldRecords_completesImmediately() {
-        when(procedureRetryRepository.findPendingRecordsOlderThan(any(Instant.class)))
+        when(procedureRetryRepository.findPendingRecordsOlderThan(eq(TENANT), any(Instant.class)))
                 .thenReturn(Flux.empty());
 
         StepVerifier.create(service.markRetryAsExhausted())
                 .verifyComplete();
 
-        verify(procedureRetryRepository, never()).markAsExhausted(any(), any());
+        verify(procedureRetryRepository, never()).markAsExhausted(any(), any(), any());
+    }
+
+    // ── EUD-392 AC-13: retries kept apart per tenant ─────────────────────
+
+    private ProcedureRetryServiceImpl multiTenantService() {
+        return new ProcedureRetryServiceImpl(
+                procedureRetryRepository, objectMapper, credentialDeliveryService,
+                m2mTokenService, emailService, appConfig(multiTenantRegistry()));
+    }
+
+    @Test
+    void multiTenant_createRetryRecord_storesTheTenantOfTheContext() {
+        when(procedureRetryRepository.upsert(any())).thenReturn(Mono.just(1));
+
+        StepVerifier.create(multiTenantService()
+                        .createRetryRecord(CREDENTIAL_UUID, ActionType.UPLOAD_LABEL_TO_RESPONSE_URI, buildPayload())
+                        .contextWrite(ctx -> ctx.put(TENANT_CONTEXT_KEY, "dome-dev2")))
+                .verifyComplete();
+
+        verify(procedureRetryRepository).upsert(argThat(r -> "dome-dev2".equals(r.getTenantId())));
+    }
+
+    @Test
+    void multiTenant_processPendingRetries_readsOnlyTheContextTenant() {
+        when(procedureRetryRepository.findByTenantIdAndStatus("dome-dev2", RetryStatus.PENDING)).thenReturn(Flux.empty());
+
+        StepVerifier.create(multiTenantService().processPendingRetries()
+                        .contextWrite(ctx -> ctx.put(TENANT_CONTEXT_KEY, "dome-dev2")))
+                .verifyComplete();
+
+        verify(procedureRetryRepository).findByTenantIdAndStatus("dome-dev2", RetryStatus.PENDING);
+        verify(procedureRetryRepository, never()).findByTenantIdAndStatus(eq("dome"), any());
+    }
+
+    @Test
+    void multiTenant_exhaustion_notifiesTheRecipientsOfTheTenant() {
+        ProcedureRetry old = buildRetryRecord(RetryStatus.PENDING, 5, buildPayloadJson());
+        old.setTenantId("dome-dev2");
+        when(procedureRetryRepository.findPendingRecordsOlderThan(eq("dome-dev2"), any(Instant.class))).thenReturn(Flux.just(old));
+        when(procedureRetryRepository.markAsExhausted("dome-dev2", CREDENTIAL_UUID, ActionType.UPLOAD_LABEL_TO_RESPONSE_URI))
+                .thenReturn(Mono.just(1));
+        when(emailService.sendResponseUriExhausted(anyString(), anyString(), anyString(), anyString())).thenReturn(Mono.empty());
+
+        StepVerifier.create(multiTenantService().markRetryAsExhausted()
+                        .contextWrite(ctx -> ctx.put(TENANT_CONTEXT_KEY, "dome-dev2")))
+                .verifyComplete();
+
+        verify(emailService).sendResponseUriExhausted(eq("certifier-dev2@example.com"), anyString(), anyString(), anyString());
+        verify(emailService).sendResponseUriExhausted(eq("marketplace-dev2@example.com"), anyString(), anyString(), anyString());
+        verify(emailService, never()).sendResponseUriExhausted(eq("certifier-sbx@example.com"), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void multiTenant_withoutTenant_touchesNoRetry() {
+        StepVerifier.create(multiTenantService().processPendingRetries())
+                .expectError(IllegalStateException.class)
+                .verify();
+
+        verify(procedureRetryRepository, never()).findByTenantIdAndStatus(any(), any());
     }
 
     // ── processPendingRetries ─────────────────────────────────────────────
 
     @Test
     void processPendingRetries_noPendingRecords_completesImmediately() {
-        when(procedureRetryRepository.findByStatus(RetryStatus.PENDING)).thenReturn(Flux.empty());
+        when(procedureRetryRepository.findByTenantIdAndStatus(TENANT, RetryStatus.PENDING)).thenReturn(Flux.empty());
 
         StepVerifier.create(service.processPendingRetries())
                 .verifyComplete();
@@ -213,11 +275,11 @@ class ProcedureRetryServiceImplTest {
     @Test
     void processPendingRetries_deliverySucceeds_marksCompletedAndNotifies(){
         ProcedureRetry retryRecord = buildRetryRecord(RetryStatus.PENDING, 0, buildPayloadJson());
-        when(procedureRetryRepository.findByStatus(RetryStatus.PENDING)).thenReturn(Flux.just(retryRecord));
+        when(procedureRetryRepository.findByTenantIdAndStatus(TENANT, RetryStatus.PENDING)).thenReturn(Flux.just(retryRecord));
         when(m2mTokenService.getM2MToken()).thenReturn(Mono.just(M2M_TOKEN));
         when(credentialDeliveryService.deliverLabelToResponseUri(anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(Mono.just(ResponseUriDeliveryResult.success()));
-        when(procedureRetryRepository.markAsCompleted(CREDENTIAL_UUID, ActionType.UPLOAD_LABEL_TO_RESPONSE_URI))
+        when(procedureRetryRepository.markAsCompleted(TENANT, CREDENTIAL_UUID, ActionType.UPLOAD_LABEL_TO_RESPONSE_URI))
                 .thenReturn(Mono.just(1));
         when(emailService.sendCertificationUploaded(anyString(), anyString(), anyString()))
                 .thenReturn(Mono.empty());
@@ -226,24 +288,24 @@ class ProcedureRetryServiceImplTest {
                 .verifyComplete();
 
         verify(credentialDeliveryService).deliverLabelToResponseUri(RESPONSE_URI, SIGNED_VC, CRED_ID, ACCESS_TOKEN);
-        verify(procedureRetryRepository).markAsCompleted(CREDENTIAL_UUID, ActionType.UPLOAD_LABEL_TO_RESPONSE_URI);
+        verify(procedureRetryRepository).markAsCompleted(TENANT, CREDENTIAL_UUID, ActionType.UPLOAD_LABEL_TO_RESPONSE_URI);
     }
 
     @Test
     void processPendingRetries_deliveryFails_incrementsAttemptAndContinues() {
         ProcedureRetry retryRecord = buildRetryRecord(RetryStatus.PENDING, 1, buildPayloadJson());
-        when(procedureRetryRepository.findByStatus(RetryStatus.PENDING)).thenReturn(Flux.just(retryRecord));
+        when(procedureRetryRepository.findByTenantIdAndStatus(TENANT, RetryStatus.PENDING)).thenReturn(Flux.just(retryRecord));
         when(m2mTokenService.getM2MToken()).thenReturn(Mono.just(M2M_TOKEN));
         when(credentialDeliveryService.deliverLabelToResponseUri(anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(Mono.error(new ResponseUriDeliveryException("not found", 404, RESPONSE_URI, CRED_ID)));
-        when(procedureRetryRepository.incrementAttemptCount(eq(CREDENTIAL_UUID), eq(ActionType.UPLOAD_LABEL_TO_RESPONSE_URI), any(Instant.class), nullable(String.class)))
+        when(procedureRetryRepository.incrementAttemptCount(eq(TENANT), eq(CREDENTIAL_UUID), eq(ActionType.UPLOAD_LABEL_TO_RESPONSE_URI), any(Instant.class), nullable(String.class)))
                 .thenReturn(Mono.just(1));
 
         StepVerifier.create(service.processPendingRetries())
                 .verifyComplete();
 
-        verify(procedureRetryRepository).incrementAttemptCount(eq(CREDENTIAL_UUID), eq(ActionType.UPLOAD_LABEL_TO_RESPONSE_URI), any(Instant.class), nullable(String.class));
-        verify(procedureRetryRepository, never()).markAsCompleted(any(), any());
+        verify(procedureRetryRepository).incrementAttemptCount(eq(TENANT), eq(CREDENTIAL_UUID), eq(ActionType.UPLOAD_LABEL_TO_RESPONSE_URI), any(Instant.class), nullable(String.class));
+        verify(procedureRetryRepository, never()).markAsCompleted(any(), any(), any());
     }
 
     // ── handleInitialAction ───────────────────────────────────────────────
@@ -282,8 +344,6 @@ class ProcedureRetryServiceImplTest {
         when(credentialDeliveryService.deliverLabelToResponseUri(anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(Mono.error(new ResponseUriDeliveryException("bad request", 400, RESPONSE_URI, CRED_ID)));
         when(procedureRetryRepository.upsert(any())).thenReturn(Mono.just(1));
-        when(appConfig.getLabelUploadCertifierEmail()).thenReturn("certifier@example.com");
-        when(appConfig.getLabelUploadMarketplaceEmail()).thenReturn("marketplace@example.com");
         when(emailService.sendResponseUriFailed(anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(Mono.empty());
 
@@ -332,6 +392,7 @@ class ProcedureRetryServiceImplTest {
 
     private ProcedureRetry buildRetryRecord(RetryStatus status, int attemptCount, String payloadJson) {
         return ProcedureRetry.builder()
+                .tenantId(TENANT)
                 .id(UUID.randomUUID())
                 .credentialId(CREDENTIAL_UUID)
                 .actionType(ActionType.UPLOAD_LABEL_TO_RESPONSE_URI)

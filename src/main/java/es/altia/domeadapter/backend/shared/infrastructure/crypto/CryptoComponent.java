@@ -4,36 +4,61 @@ import com.nimbusds.jose.crypto.bc.BouncyCastleProviderSingleton;
 import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jose.jwk.ECKey;
 import es.altia.domeadapter.backend.shared.domain.util.UVarInt;
-import lombok.RequiredArgsConstructor;
+import es.altia.domeadapter.backend.shared.infrastructure.config.TenantSettingsRegistry;
+import lombok.extern.slf4j.Slf4j;
 import org.bitcoinj.base.Base58;
 import org.bouncycastle.jcajce.provider.asymmetric.ec.BCECPublicKey;
 import org.bouncycastle.jce.ECNamedCurveTable;
 import org.bouncycastle.jce.spec.ECParameterSpec;
 import org.bouncycastle.jce.spec.ECPrivateKeySpec;
 import org.bouncycastle.jce.spec.ECPublicKeySpec;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
+import org.springframework.stereotype.Component;
 
 import java.math.BigInteger;
 import java.security.KeyFactory;
 import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.X509EncodedKeySpec;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
-@Configuration
-@RequiredArgsConstructor
+/**
+ * Machine-identity signing keys, one per tenant, built at startup from the tenant settings
+ * (EUD-392 P-13). The key id is the did:key derived from the public key.
+ */
+@Slf4j
+@Component
 public class CryptoComponent {
 
-    private final CryptoConfig cryptoConfig;
+    private final Map<String, ECKey> signingKeys;
 
-    @Bean
-    public ECKey getECKey() {
-        return buildEcKeyFromPrivateKey();
+    public CryptoComponent(TenantSettingsRegistry registry) {
+        Map<String, ECKey> keys = new LinkedHashMap<>();
+        for (String tenant : registry.tenantIds()) {
+            var settings = registry.find(tenant).orElseThrow();
+            ECKey key = buildEcKeyFromPrivateKey(settings.privateKey());
+            if (!key.getKeyID().equals(settings.credentialSubjectDidKey())) {
+                log.warn("[TENANCY] Tenant {}: the configured did:key does not match the one derived from its private key", tenant);
+            }
+            keys.put(tenant, key);
+        }
+        this.signingKeys = Collections.unmodifiableMap(keys);
     }
 
-    private ECKey buildEcKeyFromPrivateKey() {
+    /** Signing key of the tenant; fails if the tenant is not served by this adapter. */
+    public ECKey signingKey(String tenant) {
+        ECKey key = signingKeys.get(tenant);
+        if (key == null) {
+            throw new IllegalStateException("No signing key for tenant " + tenant);
+        }
+        return key;
+    }
+
+    ECKey buildEcKeyFromPrivateKey(String privateKeyHex) {
         try {
-            BigInteger privateKeyInt = new BigInteger(cryptoConfig.getPrivateKey(), 16);
+            String hex = privateKeyHex.startsWith("0x") ? privateKeyHex.substring(2) : privateKeyHex;
+            BigInteger privateKeyInt = new BigInteger(hex, 16);
             ECParameterSpec ecSpec   = ECNamedCurveTable.getParameterSpec("secp256r1");
             KeyFactory keyFactory    = KeyFactory.getInstance("EC", BouncyCastleProviderSingleton.getInstance());
 
@@ -48,7 +73,8 @@ public class CryptoComponent {
                     .keyID(generateDidKey(publicKey))
                     .build();
         } catch (Exception e) {
-            throw new IllegalStateException("Error creating ECKey from private key: " + e.getMessage(), e);
+            // Never include the key material in the message.
+            throw new IllegalStateException("Error creating ECKey from private key", e);
         }
     }
 

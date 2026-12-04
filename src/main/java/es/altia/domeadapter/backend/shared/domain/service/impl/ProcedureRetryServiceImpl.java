@@ -9,6 +9,7 @@ import es.altia.domeadapter.backend.shared.domain.exception.RetryPayloadExceptio
 import es.altia.domeadapter.backend.shared.domain.model.dto.ResponseUriDeliveryResult;
 import es.altia.domeadapter.backend.shared.domain.model.dto.retry.LabelCredentialDeliveryPayload;
 import es.altia.domeadapter.backend.shared.domain.model.entities.ProcedureRetry;
+import es.altia.domeadapter.backend.shared.domain.model.tenant.TenantSettings;
 import es.altia.domeadapter.backend.shared.domain.model.enums.ActionType;
 import es.altia.domeadapter.backend.shared.domain.model.enums.RetryStatus;
 import es.altia.domeadapter.backend.shared.domain.service.CredentialDeliveryService;
@@ -89,7 +90,8 @@ public class ProcedureRetryServiceImpl implements ProcedureRetryService {
     @Override
     public Mono<Void> processPendingRetries() {
         log.info("[RETRY] Starting processing of pending retries");
-        return procedureRetryRepository.findByStatus(RetryStatus.PENDING)
+        return tenantId()
+                .flatMapMany(tenant -> procedureRetryRepository.findByTenantIdAndStatus(tenant, RetryStatus.PENDING))
                 .flatMap(retryRecord ->
                         executeRetryAction(retryRecord)
                                 .onErrorResume(error -> {
@@ -129,11 +131,11 @@ public class ProcedureRetryServiceImpl implements ProcedureRetryService {
     }
 
     private Mono<Void> sendScheduledSuccessNotifications(LabelCredentialDeliveryPayload payload, ResponseUriDeliveryResult result) {
-        return Mono.when(
+        return appConfig.currentTenant().flatMap(tenant -> Mono.when(
                 sendSuccessNotificationSafely(payload.email(), payload.productSpecificationId(), payload.credentialId(), result),
-                sendSuccessNotificationSafely(appConfig.getLabelUploadCertifierEmail(), payload.productSpecificationId(), payload.credentialId(), result),
-                sendSuccessNotificationSafely(appConfig.getLabelUploadMarketplaceEmail(), payload.productSpecificationId(), payload.credentialId(), result)
-        );
+                sendSuccessNotificationSafely(tenant.labelUploadCertifierEmail(), payload.productSpecificationId(), payload.credentialId(), result),
+                sendSuccessNotificationSafely(tenant.labelUploadMarketplaceEmail(), payload.productSpecificationId(), payload.credentialId(), result)
+        ));
     }
 
     // ──────────────────────────────────────────────────────────────────────
@@ -166,11 +168,12 @@ public class ProcedureRetryServiceImpl implements ProcedureRetryService {
     private Mono<Void> doCreateRetryRecord(UUID credentialId, ActionType actionType, Object payload, Throwable initialError) {
         log.debug("[RETRY] Creating retry record for credentialId={} actionType={}", credentialId, actionType);
 
-        return Mono.fromCallable(() -> {
+        return tenantId().flatMap(tenant -> Mono.fromCallable(() -> {
                     try {
                         String payloadJson = objectMapper.writeValueAsString(payload);
                         return ProcedureRetry.builder()
                                 .id(UUID.randomUUID())
+                                .tenantId(tenant)
                                 .credentialId(credentialId)
                                 .actionType(actionType)
                                 .status(RetryStatus.PENDING)
@@ -179,15 +182,13 @@ public class ProcedureRetryServiceImpl implements ProcedureRetryService {
                                 .payload(payloadJson)
                                 .lastError(truncateError(initialError))
                                 .issuedBy(extractIssuedBy(actionType, payload))
-                                .lastError(truncateError(initialError))
-                                .issuedBy(extractIssuedBy(actionType, payload))
                                 .build();
                     } catch (Exception e) {
                         log.error("[RETRY] Error serializing payload for credentialId={}: {}", credentialId, e.getMessage(), e);
                         throw new RetryPayloadException("Failed to serialize retry payload", e);
                     }
                 })
-                .subscribeOn(Schedulers.boundedElastic())
+                .subscribeOn(Schedulers.boundedElastic()))
                 .flatMap(procedureRetryRepository::upsert)
                 .doOnNext(rowsAffected -> {
                     if (rowsAffected == null || rowsAffected == 0) {
@@ -205,7 +206,8 @@ public class ProcedureRetryServiceImpl implements ProcedureRetryService {
 
     @Override
     public Mono<Void> retryAction(UUID credentialId, ActionType actionType) {
-        return procedureRetryRepository.findByCredentialIdAndActionType(credentialId, actionType)
+        return tenantId()
+                .flatMap(tenant -> procedureRetryRepository.findByTenantIdAndCredentialIdAndActionType(tenant, credentialId, actionType))
                 .switchIfEmpty(Mono.error(new ProcedureRetryRecordNotFoundException(
                         "No retry record found for credential " + credentialId + " and action " + actionType)))
                 .filter(retryRecord -> retryRecord.getStatus() == RetryStatus.PENDING)
@@ -215,7 +217,8 @@ public class ProcedureRetryServiceImpl implements ProcedureRetryService {
 
     @Override
     public Mono<Void> markRetryAsCompleted(UUID credentialId, ActionType actionType) {
-        return procedureRetryRepository.markAsCompleted(credentialId, actionType)
+        return tenantId()
+                .flatMap(tenant -> procedureRetryRepository.markAsCompleted(tenant, credentialId, actionType))
                 .doOnNext(rowsAffected -> {
                     if (rowsAffected == null || rowsAffected == 0) {
                         log.warn("[RETRY] No retry record found to mark as completed for credential {} action {}", credentialId, actionType);
@@ -236,12 +239,13 @@ public class ProcedureRetryServiceImpl implements ProcedureRetryService {
         Duration threshold = customExhaustionThreshold != null ? customExhaustionThreshold : EXHAUSTION_THRESHOLD;
         Instant exhaustionThreshold = Instant.now().minus(threshold);
 
-        return procedureRetryRepository.findPendingRecordsOlderThan(exhaustionThreshold)
+        return tenantId()
+                .flatMapMany(tenant -> procedureRetryRepository.findPendingRecordsOlderThan(tenant, exhaustionThreshold))
                 .flatMap(retryRecord -> {
                     log.debug("[RETRY] Marking retry as exhausted for credential {} action {} (first failure at: {})",
                             retryRecord.getCredentialId(), retryRecord.getActionType(), retryRecord.getFirstFailureAt());
 
-                    return procedureRetryRepository.markAsExhausted(retryRecord.getCredentialId(), retryRecord.getActionType())
+                    return procedureRetryRepository.markAsExhausted(retryRecord.getTenantId(), retryRecord.getCredentialId(), retryRecord.getActionType())
                             .doOnSuccess(rowsAffected -> {
                                 if (rowsAffected > 0) {
                                     log.debug("[RETRY] Successfully marked retry as exhausted for credential {}", retryRecord.getCredentialId());
@@ -280,10 +284,10 @@ public class ProcedureRetryServiceImpl implements ProcedureRetryService {
     }
 
     private Mono<Void> sendInitialFailureNotificationSafely(String productSpecificationId, String credentialId, String providerEmail) {
-        return Mono.when(
-                sendFailureNotificationSafely(appConfig.getLabelUploadCertifierEmail(), productSpecificationId, credentialId, providerEmail, "certifier"),
-                sendFailureNotificationSafely(appConfig.getLabelUploadMarketplaceEmail(), productSpecificationId, credentialId, providerEmail, "marketplace")
-        );
+        return appConfig.currentTenant().flatMap(tenant -> Mono.when(
+                sendFailureNotificationSafely(tenant.labelUploadCertifierEmail(), productSpecificationId, credentialId, providerEmail, "certifier"),
+                sendFailureNotificationSafely(tenant.labelUploadMarketplaceEmail(), productSpecificationId, credentialId, providerEmail, "marketplace")
+        ));
     }
 
     private Mono<Void> sendFailureNotificationSafely(String email, String productSpecificationId, String credentialId, String providerEmail, String recipientType) {
@@ -309,11 +313,13 @@ public class ProcedureRetryServiceImpl implements ProcedureRetryService {
     }
 
     private Mono<Void> sendExhaustionNotificationSafely(ProcedureRetry retryRecord) {
-        return deserializePayload(retryRecord)
-                .flatMap(payload ->
-                        Mono.when(
+        return Mono.zip(deserializePayload(retryRecord), appConfig.currentTenant())
+                .flatMap(payloadAndTenant -> {
+                        LabelCredentialDeliveryPayload payload = payloadAndTenant.getT1();
+                        TenantSettings tenant = payloadAndTenant.getT2();
+                        return Mono.when(
                                 sendExhaustionNotificationSafely(
-                                        appConfig.getLabelUploadCertifierEmail(),
+                                        tenant.labelUploadCertifierEmail(),
                                         payload.productSpecificationId(),
                                         payload.credentialId(),
                                         payload.email(),
@@ -321,15 +327,15 @@ public class ProcedureRetryServiceImpl implements ProcedureRetryService {
                                         "certifier"
                                 ),
                                 sendExhaustionNotificationSafely(
-                                        appConfig.getLabelUploadMarketplaceEmail(),
+                                        tenant.labelUploadMarketplaceEmail(),
                                         payload.productSpecificationId(),
                                         payload.credentialId(),
                                         payload.email(),
                                         retryRecord.getCredentialId(),
                                         "marketplace"
                                 )
-                        )
-                )
+                        );
+                })
                 .onErrorResume(e -> {
                     log.error("[NOTIFICATION] Failed to deserialize payload for exhaustion notification, credential: {}: {}",
                             retryRecord.getCredentialId(), e.getMessage());
@@ -362,6 +368,7 @@ public class ProcedureRetryServiceImpl implements ProcedureRetryService {
 
     private Mono<Void> updateRetryAfterScheduledFailure(ProcedureRetry retryRecord, Throwable error) {
         return procedureRetryRepository.incrementAttemptCount(
+                        retryRecord.getTenantId(),
                         retryRecord.getCredentialId(),
                         retryRecord.getActionType(),
                         Instant.now(),
@@ -375,6 +382,11 @@ public class ProcedureRetryServiceImpl implements ProcedureRetryService {
     // ──────────────────────────────────────────────────────────────────────
     // Retry spec and helpers
     // ──────────────────────────────────────────────────────────────────────
+
+    /** Tenant of the current request or scheduled run (EUD-392 P-14). */
+    private Mono<String> tenantId() {
+        return appConfig.currentTenant().map(TenantSettings::tenant);
+    }
 
     private Retry createRetrySpec(String operationName, int attempts, Duration[] delays) {
         validateRetryConfiguration(attempts, delays);

@@ -19,7 +19,9 @@ public enum GlobalErrorTypes {
     JWT_VERIFICATION("jwt_verification_error"),
     EMAIL_COMMUNICATION("email_communication_error"),
     INVALID_CREDENTIAL_FORMAT("invalid_credential_format"),
-    INVALID_ISSUER_RESPONSE("invalid_issuer_response");
+    INVALID_ISSUER_RESPONSE("invalid_issuer_response"),
+    INVALID_TENANT("invalid_tenant"),
+    TENANT_NOT_FOUND("tenant_not_found");
 
     private final String code;
 

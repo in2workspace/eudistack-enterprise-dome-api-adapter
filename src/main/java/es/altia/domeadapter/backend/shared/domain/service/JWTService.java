@@ -1,6 +1,7 @@
 package es.altia.domeadapter.backend.shared.domain.service;
 
 import com.nimbusds.jose.JWSObject;
+import com.nimbusds.jose.jwk.ECKey;
 import com.nimbusds.jose.Payload;
 import com.nimbusds.jwt.SignedJWT;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -11,7 +12,8 @@ import java.util.Optional;
 
 public interface JWTService {
 
-    String generateJWT(String payload);
+    /** Signs the payload with the machine-identity key of the current tenant (EUD-392). */
+    String generateJWT(String payload, ECKey signingKey);
 
     Mono<Boolean> validateJwtSignatureReactive(JWSObject jwsObject);
 

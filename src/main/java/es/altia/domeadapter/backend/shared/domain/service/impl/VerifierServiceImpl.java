@@ -24,6 +24,8 @@ import reactor.core.publisher.Mono;
 
 import java.text.ParseException;
 import java.util.Date;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import static es.altia.domeadapter.backend.shared.domain.util.Constants.CONTENT_TYPE;
 import static es.altia.domeadapter.backend.shared.domain.util.Constants.CONTENT_TYPE_URL_ENCODED_FORM;
@@ -35,10 +37,10 @@ import static es.altia.domeadapter.backend.shared.domain.util.EndpointsConstants
 public class VerifierServiceImpl implements VerifierService {
 
     private final AppConfig appConfig;
-    private final WebClient oauth2VerifierWebClient;
+    private final WebClient commonWebClient;
 
-    private JWKSet cachedJWKSet;
-    private final Object jwkLock = new Object();
+    /** JWKS per jwks_uri: each tenant's Verifier has its own (EUD-392, AC-12). */
+    private final Map<String, JWKSet> jwkSetCache = new ConcurrentHashMap<>();
 
     @Override
     public Mono<Void> verifyToken(String accessToken) {
@@ -75,9 +77,9 @@ public class VerifierServiceImpl implements VerifierService {
                         return Mono.error(new JWTParsingException("Error parsing JWT"));
                     }
 
-                    // Iss is validated upstream by CustomAuthenticationManager
-                    // via UrlResolver.expectedVerifierBaseUrl(exchange). We only
-                    // check expiration (when requested) and signature here.
+                    // Iss is validated upstream by CustomAuthenticationManager against
+                    // the Verifier of the request's tenant. We only check expiration
+                    // (when requested) and the signature, with that Verifier's JWKS.
 
                     if (checkExpiration && (claims.getExpirationTime() == null
                             || new Date().after(claims.getExpirationTime()))) {
@@ -119,48 +121,43 @@ public class VerifierServiceImpl implements VerifierService {
     }
 
     private Mono<JWKSet> fetchJWKSet(String jwksUri) {
-        if (cachedJWKSet != null) {
-            return Mono.just(cachedJWKSet);
-        }
-
         return Mono.defer(() -> {
-            synchronized (jwkLock) {
-                if (cachedJWKSet != null) {
-                    return Mono.just(cachedJWKSet);
-                }
-                return oauth2VerifierWebClient.get()
-                        .uri(jwksUri)
-                        .retrieve()
-                        .bodyToMono(String.class)
-                        .<JWKSet>handle((jwks, sink) -> {
-                            try {
-                                cachedJWKSet = JWKSet.parse(jwks);
-                                sink.next(cachedJWKSet);
-                            } catch (ParseException e) {
-                                sink.error(new JWTVerificationException("Error parsing the JWK Set"));
-                            }
-                        })
-                        .onErrorMap(e -> new JWTVerificationException("Error fetching the JWK Set"));
+            JWKSet cached = jwkSetCache.get(jwksUri);
+            if (cached != null) {
+                return Mono.just(cached);
             }
+            return commonWebClient.get()
+                    .uri(jwksUri)
+                    .retrieve()
+                    .bodyToMono(String.class)
+                    .<JWKSet>handle((jwks, sink) -> {
+                        try {
+                            JWKSet parsed = JWKSet.parse(jwks);
+                            jwkSetCache.putIfAbsent(jwksUri, parsed);
+                            sink.next(parsed);
+                        } catch (ParseException e) {
+                            sink.error(new JWTVerificationException("Error parsing the JWK Set"));
+                        }
+                    })
+                    .onErrorMap(e -> new JWTVerificationException("Error fetching the JWK Set"));
         });
     }
 
     @Override
     public Mono<OpenIDProviderMetadata> getWellKnownInfo() {
-        String wellKnownInfoEndpoint = appConfig.getVerifierUrl() + AUTHORIZATION_SERVER_METADATA_WELL_KNOWN_PATH;
-
-        return oauth2VerifierWebClient.get()
-                .uri(wellKnownInfoEndpoint)
-                .retrieve()
-                .bodyToMono(OpenIDProviderMetadata.class)
-                .onErrorMap(e -> new WellKnownInfoFetchException("Error fetching OpenID Provider Metadata", e));
+        return appConfig.currentTenant()
+                .flatMap(tenant -> commonWebClient.get()
+                        .uri(tenant.verifierUrl() + AUTHORIZATION_SERVER_METADATA_WELL_KNOWN_PATH)
+                        .retrieve()
+                        .bodyToMono(OpenIDProviderMetadata.class)
+                        .onErrorMap(e -> new WellKnownInfoFetchException("Error fetching OpenID Provider Metadata", e)));
     }
 
     @Override
     public Mono<VerifierOauth2AccessToken> performTokenRequest(String body) {
         log.info("Performing token request...");
         return getWellKnownInfo()
-                .flatMap(metadata -> oauth2VerifierWebClient.post()
+                .flatMap(metadata -> commonWebClient.post()
                         .uri(metadata.tokenEndpoint())
                         .header(CONTENT_TYPE, CONTENT_TYPE_URL_ENCODED_FORM)
                         .bodyValue(body)

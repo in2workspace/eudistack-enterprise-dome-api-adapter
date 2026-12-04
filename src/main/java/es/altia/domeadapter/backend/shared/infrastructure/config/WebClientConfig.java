@@ -1,6 +1,5 @@
 package es.altia.domeadapter.backend.shared.infrastructure.config;
 
-import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.client.reactive.ReactorClientHttpConnector;
@@ -11,10 +10,7 @@ import reactor.netty.resources.ConnectionProvider;
 import java.time.Duration;
 
 @Configuration
-@RequiredArgsConstructor
 public class WebClientConfig {
-
-    private final AppConfig appConfig;
 
     private static final ConnectionProvider connectionProvider = ConnectionProvider.builder("custom")
             .maxConnections(500)
@@ -28,26 +24,6 @@ public class WebClientConfig {
         return WebClient.builder()
                 .clientConnector(new ReactorClientHttpConnector(
                         HttpClient.create(connectionProvider).followRedirect(false))
-                )
-                .build();
-    }
-
-    @Bean
-    public WebClient oauth2VerifierWebClient() {
-        return WebClient.builder()
-                .clientConnector(new ReactorClientHttpConnector(HttpClient.create(connectionProvider)
-                        .baseUrl(appConfig.getVerifierUrl())
-                        .followRedirect(false))
-                )
-                .build();
-    }
-
-    @Bean
-    public WebClient issuerWebClient() {
-        return WebClient.builder()
-                .clientConnector(new ReactorClientHttpConnector(HttpClient.create(connectionProvider)
-                        .baseUrl(appConfig.getIssuerUrl())
-                        .followRedirect(false))
                 )
                 .build();
     }

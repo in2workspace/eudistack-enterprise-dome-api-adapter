@@ -9,7 +9,7 @@ plugins {
 }
 
 group = 'es.altia'
-version = '0.0.10'
+version = '0.1.0'
 
 jacoco {
 	toolVersion = "0.8.14"
@@ -109,6 +109,7 @@ dependencies {
 	testImplementation 'io.projectreactor:reactor-test'
 	testImplementation 'org.testcontainers:junit-jupiter'
 	testImplementation 'org.testcontainers:r2dbc'
+	testImplementation 'org.testcontainers:postgresql'
 	testRuntimeOnly 'io.r2dbc:r2dbc-h2'
 	testRuntimeOnly 'com.h2database:h2'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'

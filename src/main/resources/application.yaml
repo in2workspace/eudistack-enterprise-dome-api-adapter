@@ -11,6 +11,9 @@ spring:
     password: ${SPRING_R2DBC_PASSWORD:}
   flyway:
     url: ${SPRING_FLYWAY_URL:}
+    # Default tenant_id of the retry rows that existed before EUD-392 (V3).
+    placeholders:
+      legacy_tenant: ${APP_LEGACY_TENANT:dome}
     user: ${SPRING_R2DBC_USERNAME:}
     password: ${SPRING_R2DBC_PASSWORD:}
     locations: classpath:db/migration
@@ -72,9 +75,24 @@ springdoc:
 app:
   verifier-url: ${APP_VERIFIER_URL:}
   issuer-url: ${APP_ISSUER_URL:}
+  # Language of the notification e-mails: global, for every tenant (EUD-392).
   default-lang: ${APP_DEFAULT_LANG:en}
   config-source: ${APP_CONFIG_SOURCE:yaml}
   dome-adapter-enabled: ${DOME_ADAPTER_ENABLED:false}
+  # Tenant name in legacy single-tenant mode (no app.tenants) and default tenant_id of the
+  # retry rows that existed before EUD-392.
+  legacy-tenant: ${APP_LEGACY_TENANT:dome}
+  # Multi-tenant mode (EUD-392 P-13): one entry per DOME environment, in the EFS YAML
+  # imported through ADAPTER_LOCALFILES_SECRETS, e.g.
+  # tenants:
+  #   dome-dev2:
+  #     issuer-url: https://issuer.dome-marketplace-dev2.org/issuer
+  #     verifier-url: https://verifier.dome-marketplace-dev2.org/verifier
+  #     credential-subject-did-key: did:key:...
+  #     jwt-credential: <base64 LEARCredentialMachine>
+  #     private-key: ${ADAPTER_TENANT_DOME_DEV2_PRIVATE_KEY}
+  #     label-upload-certifier-email: ...
+  #     label-upload-marketplace-email: ...
   mail:
     from: ${APP_MAIL_FROM:no-reply@example.com}
 

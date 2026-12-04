@@ -121,17 +121,23 @@ public class CustomAuthenticationManager implements ReactiveAuthenticationManage
                 });
     }
 
+    /**
+     * Only the Verifier and the Issuer of the request's tenant are accepted (EUD-392, AC-12): a
+     * token of another DOME environment is rejected even if the same STG Verifier signed it.
+     */
     private Mono<Jwt> verifyAndParseJwtForIssuer(String issuer, String token) {
-        if (issuer.equals(appConfig.getVerifierUrl())) {
-            log.debug("Token from Verifier - {}", appConfig.getVerifierUrl());
-            return handleVerifierToken(token);
-        }
-        if (issuer.equals(appConfig.getIssuerUrl())) {
-            log.debug("Token from Issuer - {}", appConfig.getIssuerUrl());
-            return handleIssuerToken(token);
-        }
-        log.debug("Token from unknown issuer");
-        return Mono.error(new BadCredentialsException("Unknown token issuer: " + issuer));
+        return appConfig.currentTenant().flatMap(tenant -> {
+            if (issuer.equals(tenant.verifierUrl())) {
+                log.debug("Token from the Verifier of tenant {} - {}", tenant.tenant(), issuer);
+                return handleVerifierToken(token);
+            }
+            if (issuer.equals(tenant.issuerUrl())) {
+                log.debug("Token from the Issuer of tenant {} - {}", tenant.tenant(), issuer);
+                return handleIssuerToken(token);
+            }
+            log.debug("Token from an issuer that is not of tenant {}", tenant.tenant());
+            return Mono.error(new BadCredentialsException("Unknown token issuer: " + issuer));
+        });
     }
 
     private Mono<Jwt> handleVerifierToken(String token) {

@@ -1,7 +1,5 @@
 package es.altia.domeadapter.backend.shared.infrastructure.config.properties;
 
-import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.validation.annotation.Validated;
@@ -9,9 +7,9 @@ import org.springframework.validation.annotation.Validated;
 @ConfigurationProperties(prefix = "adapter-identity")
 @Validated
 public record AdapterIdentityProperties(
-        @NotBlank String credentialSubjectDidKey,
-        @NotBlank String jwtCredential,
-        @NotNull Crypto crypto
+        String credentialSubjectDidKey,
+        String jwtCredential,
+        Crypto crypto
 ) {
     @ConstructorBinding
     public AdapterIdentityProperties(String credentialSubjectDidKey, String jwtCredential, Crypto crypto) {
@@ -21,6 +19,16 @@ public record AdapterIdentityProperties(
     }
 
     @Validated
-    public record Crypto(@NotBlank String privateKey) {
+    public record Crypto(String privateKey) {
+        @Override
+        public String toString() {
+            return "Crypto[privateKey=***]";
+        }
+    }
+
+    @Override
+    public String toString() {
+        // Never print the private key or the machine credential.
+        return "AdapterIdentityProperties[credentialSubjectDidKey=" + credentialSubjectDidKey + "]";
     }
 }
