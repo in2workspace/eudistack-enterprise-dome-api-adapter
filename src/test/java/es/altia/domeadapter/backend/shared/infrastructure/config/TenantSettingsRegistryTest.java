@@ -49,6 +49,16 @@ class TenantSettingsRegistryTest {
     }
 
     @Test
+    void legacyMode_startsWithoutRetryNoticeRecipients() {
+        // As before EUD-392: deployments without RETRY_LABEL_UPLOAD_* (e.g. the ZAP job) must start.
+        TenantSettingsRegistry registry = new TenantSettingsRegistry(
+                appProperties(null, null), legacyIdentity(), new RetryProperties(null));
+
+        assertThat(registry.legacy().labelUploadCertifierEmail()).isNull();
+        assertThat(registry.legacy().labelUploadMarketplaceEmail()).isNull();
+    }
+
+    @Test
     void multiTenantMode_servesOnlyTheConfiguredTenants() {
         TenantSettingsRegistry registry = multiTenantRegistry();
 

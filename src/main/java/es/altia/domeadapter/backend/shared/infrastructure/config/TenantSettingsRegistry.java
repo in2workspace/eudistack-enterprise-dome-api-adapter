@@ -24,8 +24,8 @@ import static es.altia.domeadapter.backend.shared.domain.util.TenantConstants.TE
  * <p>With {@code app.tenants} set, each entry is one tenant and a request is served only for a
  * tenant listed here. Without it, the adapter runs as before: a single tenant, named by
  * {@code app.legacy-tenant}, built from {@code app.*}, {@code adapter-identity.*} and
- * {@code retry.*}. Every value is checked at startup, so a missing setting stops the service
- * instead of failing on the first request.
+ * {@code retry.*}. Every value but the retry notice recipients is checked at startup, so a missing
+ * setting stops the service instead of failing on the first request.
  */
 @Slf4j
 @Component
@@ -136,8 +136,8 @@ public class TenantSettingsRegistry {
         if (isBlank(s.credentialSubjectDidKey())) missing.add("credential-subject-did-key");
         if (isBlank(s.jwtCredential())) missing.add("jwt-credential");
         if (isBlank(s.privateKey())) missing.add("private-key");
-        if (isBlank(s.labelUploadCertifierEmail())) missing.add("label-upload-certifier-email");
-        if (isBlank(s.labelUploadMarketplaceEmail())) missing.add("label-upload-marketplace-email");
+        // The retry notice recipients stay optional, as before EUD-392: the retry service skips a blank
+        // recipient (ProcedureRetryServiceImpl), and a deployment without them must still start.
         if (!missing.isEmpty()) {
             throw new IllegalStateException(where + " is missing " + String.join(", ", missing));
         }
