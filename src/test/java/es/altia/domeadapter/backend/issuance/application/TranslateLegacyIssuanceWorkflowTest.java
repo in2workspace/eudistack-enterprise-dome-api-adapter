@@ -28,6 +28,11 @@ import reactor.test.StepVerifier;
 import jakarta.validation.Validator;
 import java.util.UUID;
 
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static es.altia.domeadapter.backend.shared.domain.util.TenantConstants.TENANT_CONTEXT_KEY;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -79,6 +84,34 @@ class TranslateLegacyIssuanceWorkflowTest {
                 .verifyComplete();
 
         verifyNoInteractions(procedureRetryService, jwtUtils);
+    }
+
+    @Test
+    void execute_labelCredential_theDetachedUploadKeepsTheTenantOfTheRequest() throws InterruptedException {
+        // EUD-392: the upload runs detached from the request; without carrying the tenant over it
+        // would not know whose identity, retries and e-mails to use.
+        UUID credentialId = UUID.randomUUID();
+        String signedCredential = "header.payload.sig";
+        when(issuerCorClientPort.forward(any(), anyString(), anyString()))
+                .thenReturn(Mono.just(IssuanceResponse.builder().signedCredential(signedCredential).build()));
+        when(jwtUtils.extractCredentialId(signedCredential)).thenReturn(credentialId);
+        when(jwtUtils.extractCredentialSubjectId(signedCredential)).thenReturn("https://example.com/product/123");
+        when(jwtUtils.extractSubject("idToken")).thenReturn("did:example:issuer-123");
+        AtomicReference<String> tenantSeen = new AtomicReference<>();
+        CountDownLatch uploaded = new CountDownLatch(1);
+        when(procedureRetryService.handleInitialAction(any(), any(), any())).thenReturn(Mono.deferContextual(ctx -> {
+            tenantSeen.set(ctx.getOrDefault(TENANT_CONTEXT_KEY, null));
+            uploaded.countDown();
+            return Mono.empty();
+        }));
+
+        StepVerifier.create(workflow.execute(buildRequest("gx:LabelCredential", "https://response.uri"), "token", "idToken")
+                        .contextWrite(ctx -> ctx.put(TENANT_CONTEXT_KEY, "dome-dev2")))
+                .expectNextCount(1)
+                .verifyComplete();
+
+        assertThat(uploaded.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(tenantSeen.get()).isEqualTo("dome-dev2");
     }
 
     @Test

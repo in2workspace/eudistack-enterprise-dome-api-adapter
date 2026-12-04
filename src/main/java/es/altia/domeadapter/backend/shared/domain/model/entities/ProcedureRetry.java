@@ -23,6 +23,10 @@ public class ProcedureRetry {
     @Column("id")
     private UUID id;
 
+    /** Tenant (DOME environment) the retry belongs to (EUD-392 P-14). */
+    @Column("tenant_id")
+    private String tenantId;
+
     @Column("credential_id")
     private UUID credentialId;
 

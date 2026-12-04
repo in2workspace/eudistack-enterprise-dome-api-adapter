@@ -8,7 +8,6 @@ package es.altia.domeadapter.backend.shared.infrastructure.config.properties;
 public record TenantProperties(
         String issuerUrl,
         String verifierUrl,
-        String defaultLang,
         String credentialSubjectDidKey,
         String jwtCredential,
         String privateKey,

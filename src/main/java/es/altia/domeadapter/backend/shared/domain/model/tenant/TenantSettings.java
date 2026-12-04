@@ -9,7 +9,6 @@ public record TenantSettings(
         String tenant,
         String issuerUrl,
         String verifierUrl,
-        String defaultLang,
         String credentialSubjectDidKey,
         String jwtCredential,
         String privateKey,

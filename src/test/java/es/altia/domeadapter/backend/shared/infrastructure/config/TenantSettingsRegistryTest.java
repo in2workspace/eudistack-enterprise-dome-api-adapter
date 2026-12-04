@@ -62,13 +62,8 @@ class TenantSettingsRegistryTest {
     }
 
     @Test
-    void multiTenantMode_fallsBackToTheGlobalLanguage() {
-        assertThat(multiTenantRegistry().find("dome").orElseThrow().defaultLang()).isEqualTo("en");
-    }
-
-    @Test
     void multiTenantMode_failsAtStartupWhenATenantIsIncomplete() {
-        TenantProperties incomplete = new TenantProperties("https://issuer", null, null, "did:key:z", "eyJ", "01",
+        TenantProperties incomplete = new TenantProperties("https://issuer", null, "did:key:z", "eyJ", "01",
                 "a@example.com", "b@example.com");
         var app = appProperties(null, Map.of("dome-dev2", incomplete));
         var identity = legacyIdentity();

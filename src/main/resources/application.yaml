@@ -11,6 +11,9 @@ spring:
     password: ${SPRING_R2DBC_PASSWORD:}
   flyway:
     url: ${SPRING_FLYWAY_URL:}
+    # Default tenant_id of the retry rows that existed before EUD-392 (V3).
+    placeholders:
+      legacy_tenant: ${APP_LEGACY_TENANT:dome}
     user: ${SPRING_R2DBC_USERNAME:}
     password: ${SPRING_R2DBC_PASSWORD:}
     locations: classpath:db/migration
@@ -72,6 +75,7 @@ springdoc:
 app:
   verifier-url: ${APP_VERIFIER_URL:}
   issuer-url: ${APP_ISSUER_URL:}
+  # Language of the notification e-mails: global, for every tenant (EUD-392).
   default-lang: ${APP_DEFAULT_LANG:en}
   config-source: ${APP_CONFIG_SOURCE:yaml}
   dome-adapter-enabled: ${DOME_ADAPTER_ENABLED:false}

@@ -30,6 +30,7 @@ import java.util.UUID;
 
 import static es.altia.domeadapter.backend.issuance.domain.Constants.*;
 import static es.altia.domeadapter.backend.shared.domain.util.Constants.*;
+import static es.altia.domeadapter.backend.shared.domain.util.TenantConstants.TENANT_CONTEXT_KEY;
 
 @Slf4j
 @Service
@@ -296,15 +297,21 @@ public class TranslateLegacyIssuanceWorkflow {
             return Mono.error(new InvalidCredentialFormatException("Issuer returned empty signed credential"));
         }
 
-        fireLabelCredentialUpload(request, signedCredential, email, idToken);
-        return Mono.just(response);
+        // The upload runs detached from the request, so the tenant is carried over explicitly:
+        // without it the delivery, its retries and its e-mails would not know their tenant (EUD-392).
+        return Mono.deferContextual(ctx -> {
+            fireLabelCredentialUpload(request, signedCredential, email, idToken,
+                    ctx.getOrDefault(TENANT_CONTEXT_KEY, null));
+            return Mono.just(response);
+        });
     }
 
     private void fireLabelCredentialUpload(
             PreSubmittedCredentialDataRequest request,
             String signedCredential,
             String email,
-            String idToken
+            String idToken,
+            String tenant
     ) {
         UUID credentialId = jwtUtils.extractCredentialId(signedCredential);
         String productSpecificationId = jwtUtils.extractCredentialSubjectId(signedCredential);
@@ -321,6 +328,7 @@ public class TranslateLegacyIssuanceWorkflow {
 
         procedureRetryService
                 .handleInitialAction(credentialId, ActionType.UPLOAD_LABEL_TO_RESPONSE_URI, payload)
+                .contextWrite(ctx -> tenant == null ? ctx : ctx.put(TENANT_CONTEXT_KEY, tenant))
                 .subscribeOn(Schedulers.boundedElastic())
                 .subscribe(
                         null,

@@ -4,8 +4,6 @@ import es.altia.domeadapter.backend.shared.infrastructure.config.adapter.ConfigA
 import es.altia.domeadapter.backend.shared.infrastructure.config.adapter.factory.ConfigAdapterFactory;
 import es.altia.domeadapter.backend.shared.infrastructure.config.properties.AppProperties;
 import es.altia.domeadapter.backend.shared.infrastructure.config.properties.CorsProperties;
-import es.altia.domeadapter.backend.shared.infrastructure.config.properties.AdapterIdentityProperties;
-import es.altia.domeadapter.backend.shared.infrastructure.config.properties.RetryProperties;
 import es.altia.domeadapter.backend.shared.domain.model.tenant.TenantSettings;
 import org.springframework.context.annotation.Configuration;
 import reactor.core.publisher.Mono;
@@ -20,23 +18,17 @@ public class AppConfig {
 
     private final ConfigAdapter configAdapter;
     private final AppProperties appProperties;
-    private final AdapterIdentityProperties adapterIdentityProperties;
-    private final RetryProperties retryProperties;
     private final CorsProperties corsProperties;
     private final TenantSettingsRegistry tenantSettingsRegistry;
 
     public AppConfig(
             ConfigAdapterFactory configAdapterFactory,
             AppProperties appProperties,
-            AdapterIdentityProperties adapterIdentityProperties,
-            RetryProperties retryProperties,
             CorsProperties corsProperties,
             TenantSettingsRegistry tenantSettingsRegistry
     ) {
         this.configAdapter              = configAdapterFactory.getAdapter();
         this.appProperties              = appProperties;
-        this.adapterIdentityProperties   = adapterIdentityProperties;
-        this.retryProperties            = retryProperties;
         this.corsProperties             = corsProperties;
         this.tenantSettingsRegistry     = tenantSettingsRegistry;
     }
@@ -73,14 +65,6 @@ public class AppConfig {
 
     public String getConfigSource() {
         return configAdapter.getConfiguration(appProperties.configSource());
-    }
-
-    public String getLabelUploadCertifierEmail() {
-        return retryProperties.labelUpload().certifierEmail();
-    }
-
-    public String getLabelUploadMarketplaceEmail() {
-        return retryProperties.labelUpload().marketplaceEmail();
     }
 
     public boolean isDomeAdapterEnabled() {

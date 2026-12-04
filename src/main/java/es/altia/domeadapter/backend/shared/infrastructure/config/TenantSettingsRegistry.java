@@ -53,7 +53,7 @@ public class TenantSettingsRegistry {
         Map<String, TenantSettings> built = new LinkedHashMap<>();
         if (multiTenant) {
             configured.forEach((slug, props) ->
-                    built.put(slug, fromTenantProperties(slug, props, appProperties.defaultLang())));
+                    built.put(slug, fromTenantProperties(slug, props)));
         } else {
             built.put(legacyTenant, fromLegacyProperties(appProperties, adapterIdentityProperties, retryProperties));
         }
@@ -84,7 +84,7 @@ public class TenantSettingsRegistry {
         return tenants.get(legacyTenant);
     }
 
-    private TenantSettings fromTenantProperties(String slug, TenantProperties props, String fallbackLang) {
+    private TenantSettings fromTenantProperties(String slug, TenantProperties props) {
         String prefix = "app.tenants." + slug;
         requireValidSlug(slug, prefix);
         if (props == null) {
@@ -94,7 +94,6 @@ public class TenantSettingsRegistry {
                 slug,
                 props.issuerUrl(),
                 props.verifierUrl(),
-                isBlank(props.defaultLang()) ? fallbackLang : props.defaultLang(),
                 props.credentialSubjectDidKey(),
                 props.jwtCredential(),
                 props.privateKey(),
@@ -114,7 +113,6 @@ public class TenantSettingsRegistry {
                 legacyTenant,
                 app.issuerUrl(),
                 app.verifierUrl(),
-                app.defaultLang(),
                 identity == null ? null : identity.credentialSubjectDidKey(),
                 identity == null ? null : identity.jwtCredential(),
                 crypto == null ? null : crypto.privateKey(),
@@ -129,7 +127,6 @@ public class TenantSettingsRegistry {
         List<String> missing = new ArrayList<>();
         if (isBlank(s.issuerUrl())) missing.add("issuer-url");
         if (isBlank(s.verifierUrl())) missing.add("verifier-url");
-        if (isBlank(s.defaultLang())) missing.add("default-lang");
         if (isBlank(s.credentialSubjectDidKey())) missing.add("credential-subject-did-key");
         if (isBlank(s.jwtCredential())) missing.add("jwt-credential");
         if (isBlank(s.privateKey())) missing.add("private-key");

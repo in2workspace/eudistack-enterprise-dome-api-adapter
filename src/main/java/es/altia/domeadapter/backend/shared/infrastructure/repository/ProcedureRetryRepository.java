@@ -13,24 +13,31 @@ import reactor.core.publisher.Mono;
 import java.time.Instant;
 import java.util.UUID;
 
+/**
+ * Every query is scoped to one tenant (EUD-392 P-14): a tenant never reads or changes the retries
+ * of another one.
+ */
 @Repository
 public interface ProcedureRetryRepository extends ReactiveCrudRepository<ProcedureRetry, UUID> {
 
-    Flux<ProcedureRetry> findByStatus(RetryStatus status);
+    Flux<ProcedureRetry> findByTenantIdAndStatus(String tenantId, RetryStatus status);
 
-    Mono<ProcedureRetry> findByCredentialIdAndActionType(UUID credentialId, ActionType actionType);
+    Mono<ProcedureRetry> findByTenantIdAndCredentialIdAndActionType(String tenantId, UUID credentialId, ActionType actionType);
 
-    @Query("SELECT * FROM dome_adapter.procedure_retry WHERE status = 'PENDING' AND first_failure_at < :exhaustionThreshold")
-    Flux<ProcedureRetry> findPendingRecordsOlderThan(Instant exhaustionThreshold);
+    @Query("""
+            SELECT * FROM dome_adapter.procedure_retry
+            WHERE tenant_id = :tenantId AND status = 'PENDING' AND first_failure_at < :exhaustionThreshold
+            """)
+    Flux<ProcedureRetry> findPendingRecordsOlderThan(String tenantId, Instant exhaustionThreshold);
 
     @Modifying
     @Query("""
             INSERT INTO dome_adapter.procedure_retry
-                (id, credential_id, action_type, status, attempt_count, first_failure_at, payload, last_error, issued_by)
+                (id, tenant_id, credential_id, action_type, status, attempt_count, first_failure_at, payload, last_error, issued_by)
             VALUES
-                (:#{#retry.id}, :#{#retry.credentialId}, :#{#retry.actionType}, :#{#retry.status},
+                (:#{#retry.id}, :#{#retry.tenantId}, :#{#retry.credentialId}, :#{#retry.actionType}, :#{#retry.status},
                  :#{#retry.attemptCount}, :#{#retry.firstFailureAt}, :#{#retry.payload}, :#{#retry.lastError}, :#{#retry.issuedBy})
-            ON CONFLICT (credential_id, action_type)
+            ON CONFLICT (tenant_id, credential_id, action_type)
             DO UPDATE SET
                 status = EXCLUDED.status,
                 payload = EXCLUDED.payload,
@@ -44,23 +51,23 @@ public interface ProcedureRetryRepository extends ReactiveCrudRepository<Procedu
             SET attempt_count = attempt_count + 1,
                 last_attempt_at = :lastAttemptAt,
                 last_error = :lastError
-            WHERE credential_id = :credentialId AND action_type = :actionType
+            WHERE tenant_id = :tenantId AND credential_id = :credentialId AND action_type = :actionType
             """)
-    Mono<Integer> incrementAttemptCount(UUID credentialId, ActionType actionType, Instant lastAttemptAt, String lastError);
+    Mono<Integer> incrementAttemptCount(String tenantId, UUID credentialId, ActionType actionType, Instant lastAttemptAt, String lastError);
 
     @Modifying
     @Query("""
             UPDATE dome_adapter.procedure_retry
             SET status = 'COMPLETED', last_attempt_at = now()
-            WHERE credential_id = :credentialId AND action_type = :actionType
+            WHERE tenant_id = :tenantId AND credential_id = :credentialId AND action_type = :actionType
             """)
-    Mono<Integer> markAsCompleted(UUID credentialId, ActionType actionType);
+    Mono<Integer> markAsCompleted(String tenantId, UUID credentialId, ActionType actionType);
 
     @Modifying
     @Query("""
             UPDATE dome_adapter.procedure_retry
             SET status = 'RETRY_EXHAUSTED'
-            WHERE credential_id = :credentialId AND action_type = :actionType
+            WHERE tenant_id = :tenantId AND credential_id = :credentialId AND action_type = :actionType
             """)
-    Mono<Integer> markAsExhausted(UUID credentialId, ActionType actionType);
+    Mono<Integer> markAsExhausted(String tenantId, UUID credentialId, ActionType actionType);
 }

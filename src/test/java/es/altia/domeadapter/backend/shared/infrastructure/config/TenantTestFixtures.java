@@ -24,7 +24,6 @@ public final class TenantTestFixtures {
         return new TenantProperties(
                 "https://issuer.dome-marketplace-" + env + ".org/issuer",
                 "https://verifier.dome-marketplace-" + env + ".org/verifier",
-                null,
                 "did:key:z" + env,
                 base64("vc-" + env),
                 "00000000000000000000000000000000000000000000000000000000000000" + (env.equals("sbx") ? "01" : "02"),
@@ -69,8 +68,8 @@ public final class TenantTestFixtures {
 
     /** A real AppConfig over the given registry, so tests exercise the tenant resolution. */
     public static AppConfig appConfig(TenantSettingsRegistry registry) {
-        return new AppConfig(mock(ConfigAdapterFactory.class), appProperties(null, null), legacyIdentity(),
-                legacyRetry(), new CorsProperties(List.of()), registry);
+        return new AppConfig(mock(ConfigAdapterFactory.class), appProperties(null, null),
+                new CorsProperties(List.of()), registry);
     }
 
     private static String base64(String value) {

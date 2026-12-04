@@ -15,8 +15,8 @@ import static org.mockito.Mockito.mock;
 class AppConfigCurrentTenantTest {
 
     private static AppConfig appConfig(TenantSettingsRegistry registry) {
-        return new AppConfig(mock(ConfigAdapterFactory.class), appProperties(null, null), legacyIdentity(),
-                legacyRetry(), new CorsProperties(List.of()), registry);
+        return new AppConfig(mock(ConfigAdapterFactory.class), appProperties(null, null),
+                new CorsProperties(List.of()), registry);
     }
 
     @Test
