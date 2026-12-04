@@ -3,9 +3,10 @@
 | Campo | Valor |
 |---|---|
 | **Origen** | Issuer legacy de DOME (`in2-issuer-core-api` v2) · tabla `issuer.procedure_retry` |
-| **Destino** | Adaptador DOME de EUDIStack · tabla `dome_adapter.procedure_retry` de la base de datos de la instancia (DOME DEV2: `dome-adapter-dev2`) |
+| **Destino** | Adaptador DOME de EUDIStack (0.1.0 o superior, multi-tenant) · tabla `dome_adapter.procedure_retry`, filas del tenant de destino (`tenant_id`; DOME DEV2: `dome-dev2`) |
 | **Scripts** | `procedure-retry/00_export_source.sql` … `06_drop_staging.sql` (solo `psql`, 13 o superior) |
-| **Revisión** | 1.0 · 2026-12-03 — primera versión (EUD-392, DOME DEV2) |
+| **Revisión** | 1.1 · 2026-12-04 — un solo adaptador para varios tenants: las filas llevan `tenant_id` y los scripts 02 a 05 piden `-v tenant` (EUD-392, P-14) |
+|  | 1.0 · 2026-12-03 — primera versión (EUD-392, DOME DEV2) |
 
 ---
 
@@ -43,7 +44,7 @@ El `payload` lleva todo lo necesario para repetir la entrega (`responseUri`, cre
 
 ## 3. Prerrequisitos
 
-- [ ] Instancia del adaptador desplegada con su **propia** base de datos y Flyway aplicado (existe `dome_adapter.procedure_retry` con `last_error` e `issued_by`). El esquema `dome_adapter` está fijado en el adaptador: si dos instancias compartieran base de datos, cada una reintentaría las entregas de la otra.
+- [ ] Adaptador 0.1.0 o superior desplegado, con el tenant de destino configurado y Flyway aplicado hasta `V3` (existe `dome_adapter.procedure_retry.tenant_id`). Una sola instancia atiende varios tenants y cada uno solo reintenta sus filas; los scripts 02 a 05 reciben el tenant con `-v tenant=<tenant>` y fallan sin él.
 - [ ] Correos de aviso configurados en la instancia (`RETRY_LABEL_UPLOAD_CERTIFIER_EMAIL`, `RETRY_LABEL_UPLOAD_MARKETPLACE_EMAIL`).
 - [ ] Acordado con DOME el momento del corte y cómo se para el planificador del Issuer de origen (sección 4.1).
 - [ ] Avisados el certificador, el marketplace y QA de los correos que llegarán tras la migración (sección 6).
@@ -90,7 +91,7 @@ Los recuentos por estado deben coincidir con los del paso 4.2. Re-ejecutable.
 ### 4.4 Validar
 
 ```bash
-psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -f <ruta>/procedure-retry/02_validate.sql
+psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v tenant=dome-dev2 -f <ruta>/procedure-retry/02_validate.sql
 ```
 
 1. **Filas que no se migrarán.** Lo esperado es ninguna. Motivos posibles:
@@ -109,7 +110,7 @@ psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -f <ruta>/procedure-retry/02_vali
 ### 4.5 Migrar
 
 ```bash
-psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -f <ruta>/procedure-retry/03_migrate.sql
+psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v tenant=dome-dev2 -f <ruta>/procedure-retry/03_migrate.sql
 ```
 
 Una transacción. Por defecto migra los `PENDING` y, como historial, los `COMPLETED` y `RETRY_EXHAUSTED` (el adaptador no hace nada con ellos). Con `-v only_pending=1`, solo los `PENDING`. Re-ejecutable: lo que ya está en el destino se omite.
@@ -119,7 +120,7 @@ Una transacción. Por defecto migra los `PENDING` y, como historial, los `COMPLE
 Justo después de migrar, antes de que el adaptador reintente (cambiaría estados e intentos):
 
 ```bash
-psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -f <ruta>/procedure-retry/04_reconcile.sql
+psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v tenant=dome-dev2 -f <ruta>/procedure-retry/04_reconcile.sql
 ```
 
 `migrated` + `not_migrated` = `source` en cada estado; `not_migrated` debe coincidir con las filas del paso 4.4 (más el historial, si se usó `only_pending`). `mismatches` = 0.
@@ -159,7 +160,7 @@ Lo normal es que no haya pendientes de más de 14 días: el Issuer de origen los
 ## 7. Rollback
 
 ```bash
-psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -f <ruta>/procedure-retry/05_rollback.sql
+psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v tenant=dome-dev2 -f <ruta>/procedure-retry/05_rollback.sql
 ```
 
 Borra solo las filas que migró `03_migrate.sql` (las de `migration_procedure_retry.migrated`); las que el adaptador creó por su cuenta no se tocan. Las entregas y los correos que el adaptador ya haya hecho no se deshacen. Si en el origen se cerraron los pendientes (sección 4.1), volver a abrirlos allí es decisión de DOME.
