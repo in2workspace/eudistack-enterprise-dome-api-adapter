@@ -40,7 +40,6 @@ class ProcedureRetryRepositoryTenantIT {
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17-alpine");
 
     private static final UUID LEGACY_CREDENTIAL = UUID.fromString("00000000-0000-0000-0000-00000000000a");
-    private static final UUID SHARED_CREDENTIAL = UUID.fromString("00000000-0000-0000-0000-00000000000b");
     private static final ActionType UPLOAD = ActionType.UPLOAD_LABEL_TO_RESPONSE_URI;
 
     @Autowired
@@ -118,26 +117,66 @@ class ProcedureRetryRepositoryTenantIT {
     }
 
     @Test
-    void theSameCredentialCanBeRetriedInTwoTenantsWithoutTouchingEachOther() {
-        StepVerifier.create(repository.upsert(retry("dome", SHARED_CREDENTIAL))
-                        .then(repository.upsert(retry("dome-dev2", SHARED_CREDENTIAL))))
+    void updatesOfOneTenantDoNotTouchTheOther() {
+        UUID sbxCredential = UUID.randomUUID();
+        UUID dev2Credential = UUID.randomUUID();
+        StepVerifier.create(repository.upsert(retry("dome", sbxCredential))
+                        .then(repository.upsert(retry("dome-dev2", dev2Credential))))
                 .expectNext(1)
                 .verifyComplete();
 
-        StepVerifier.create(repository.markAsCompleted("dome-dev2", SHARED_CREDENTIAL, UPLOAD)
-                        .then(repository.incrementAttemptCount("dome-dev2", SHARED_CREDENTIAL, UPLOAD, Instant.now(), "x"))
-                        .then(repository.findByTenantIdAndCredentialIdAndActionType("dome", SHARED_CREDENTIAL, UPLOAD)))
+        // A tenant cannot reach the other tenant's row, even knowing its credential.
+        StepVerifier.create(repository.markAsCompleted("dome-dev2", sbxCredential, UPLOAD)
+                        .then(repository.incrementAttemptCount("dome-dev2", sbxCredential, UPLOAD, Instant.now(), "x")))
+                .expectNext(0)
+                .verifyComplete();
+        StepVerifier.create(repository.markAsCompleted("dome-dev2", dev2Credential, UPLOAD)
+                        .then(repository.incrementAttemptCount("dome-dev2", dev2Credential, UPLOAD, Instant.now(), "x")))
+                .expectNext(1)
+                .verifyComplete();
+
+        StepVerifier.create(repository.findByTenantIdAndCredentialIdAndActionType("dome", sbxCredential, UPLOAD))
                 .assertNext(sbx -> {
                     assertThat(sbx.getStatus()).isEqualTo(RetryStatus.PENDING);
                     assertThat(sbx.getAttemptCount()).isZero();
                 })
                 .verifyComplete();
-
-        StepVerifier.create(repository.findByTenantIdAndCredentialIdAndActionType("dome-dev2", SHARED_CREDENTIAL, UPLOAD))
+        StepVerifier.create(repository.findByTenantIdAndCredentialIdAndActionType("dome-dev2", dev2Credential, UPLOAD))
                 .assertNext(dev2 -> {
                     assertThat(dev2.getStatus()).isEqualTo(RetryStatus.COMPLETED);
                     assertThat(dev2.getAttemptCount()).isEqualTo(1);
                 })
+                .verifyComplete();
+    }
+
+    /**
+     * EUD-392 P-15 / ES-05 (review round 3, B1): after V3, the upsert of the image before 0.1.0
+     * (no tenant_id, ON CONFLICT on the old key) must still work, and its rows go to the legacy tenant.
+     */
+    @Test
+    void theUpsertOfTheImageBefore010StillWorksAfterV3() throws SQLException {
+        UUID credential = UUID.randomUUID();
+        String oldImageUpsert = """
+                INSERT INTO dome_adapter.procedure_retry
+                    (id, credential_id, action_type, status, attempt_count, first_failure_at, payload, last_error, issued_by)
+                VALUES (?, ?, ?, 'PENDING', 0, now(), '{}', ?, NULL)
+                ON CONFLICT (credential_id, action_type)
+                DO UPDATE SET status = EXCLUDED.status, payload = EXCLUDED.payload, last_error = EXCLUDED.last_error
+                """;
+        try (Connection c = jdbc()) {
+            for (String error : new String[]{"first", "second"}) {
+                try (PreparedStatement ps = c.prepareStatement(oldImageUpsert)) {
+                    ps.setObject(1, UUID.randomUUID());
+                    ps.setObject(2, credential);
+                    ps.setString(3, UPLOAD.name());
+                    ps.setString(4, error);
+                    assertThat(ps.executeUpdate()).isEqualTo(1);
+                }
+            }
+        }
+
+        StepVerifier.create(repository.findByTenantIdAndCredentialIdAndActionType("dome", credential, UPLOAD))
+                .assertNext(row -> assertThat(row.getLastError()).isEqualTo("second"))
                 .verifyComplete();
     }
 

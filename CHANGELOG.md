@@ -5,7 +5,9 @@
 ### Added
 
 - **EUD-392 — un adaptador para varios entornos de DOME (multi-tenant)**: una sola instancia atiende `dome` (SBX) y `dome-dev2` (DEV2) con la configuración de cada uno. El tenant de cada petición sale de la cabecera `X-Tenant` que pone la distribución de CloudFront de cada tenant, nunca del `Host`: sin cabecera o con un valor mal formado responde `400` y con un tenant que el adaptador no atiende, `404` (`problem+json`); `/health`, `/prometheus` y `/springdoc` no lo necesitan. Cada tenant tiene su Issuer, su Verifier, su identidad de máquina (`did:key`, clave privada y LEARCredentialMachine) y sus destinatarios de los avisos de reintentos, en `app.tenants.<slug>` (YAML de EFS; la clave, por *placeholder* desde SSM). Todo se valida al arrancar.
-- Migración `V3`: columna `tenant_id` en `dome_adapter.procedure_retry`. Las filas que ya existían pasan al tenant heredado (`APP_LEGACY_TENANT`, por defecto `dome`) y la clave única pasa a ser `(tenant_id, credential_id, action_type)`.
+- Migración `V3`: columna `tenant_id` en `dome_adapter.procedure_retry`. Las filas que ya existían pasan al tenant heredado (`APP_LEGACY_TENANT`, por defecto `dome`) y se añade la clave única `(tenant_id, credential_id, action_type)`. La clave antigua `(credential_id, action_type)` y el valor por defecto de `tenant_id` se mantienen para que una imagen anterior siga funcionando si hay que volver atrás; una migración posterior los quitará.
+- Con `app.tenants`, el tenant heredado (`app.legacy-tenant`) debe estar en el mapa: si no, el servicio no arranca, porque nadie reintentaría sus filas.
+- `AdapterIdentityProperties` ya no imprime la clave privada ni la credencial en `toString`.
 - Test de repositorio contra PostgreSQL real (Testcontainers, `org.testcontainers:postgresql` en test): migración de filas antiguas y aislamiento entre dos tenants.
 
 ### Changed

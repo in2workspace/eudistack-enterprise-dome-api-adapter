@@ -20,5 +20,15 @@ public record AdapterIdentityProperties(
 
     @Validated
     public record Crypto(String privateKey) {
+        @Override
+        public String toString() {
+            return "Crypto[privateKey=***]";
+        }
+    }
+
+    @Override
+    public String toString() {
+        // Never print the private key or the machine credential.
+        return "AdapterIdentityProperties[credentialSubjectDidKey=" + credentialSubjectDidKey + "]";
     }
 }

@@ -54,6 +54,12 @@ public class TenantSettingsRegistry {
         if (multiTenant) {
             configured.forEach((slug, props) ->
                     built.put(slug, fromTenantProperties(slug, props)));
+            // The retry rows written before EUD-392 carry tenant_id = legacy tenant (V3): if it is not
+            // served, nothing retries them any more (AC-14).
+            if (!built.containsKey(legacyTenant)) {
+                throw new IllegalStateException("app.tenants must include app.legacy-tenant '" + legacyTenant
+                        + "': its existing retries would never be processed");
+            }
         } else {
             built.put(legacyTenant, fromLegacyProperties(appProperties, adapterIdentityProperties, retryProperties));
         }

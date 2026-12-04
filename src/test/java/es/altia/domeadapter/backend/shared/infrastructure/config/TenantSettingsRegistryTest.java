@@ -76,6 +76,28 @@ class TenantSettingsRegistryTest {
     }
 
     @Test
+    void multiTenantMode_failsAtStartupWhenTheLegacyTenantIsNotServed() {
+        var app = appProperties(null, Map.of("dome-dev2", tenantProperties("dev2")));
+        var identity = legacyIdentity();
+        var retry = legacyRetry();
+
+        assertThatThrownBy(() -> new TenantSettingsRegistry(app, identity, retry))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("app.legacy-tenant 'dome'");
+    }
+
+    @Test
+    void legacyIdentityProperties_toStringNeverPrintsTheKeyOrTheCredential() {
+        var identity = legacyIdentity();
+
+        assertThat(identity.toString())
+                .doesNotContain(identity.crypto().privateKey())
+                .doesNotContain(identity.jwtCredential())
+                .contains(identity.credentialSubjectDidKey());
+        assertThat(identity.crypto().toString()).doesNotContain(identity.crypto().privateKey());
+    }
+
+    @Test
     void multiTenantMode_rejectsAnInvalidTenantName() {
         var app = appProperties(null, Map.of("Dome_DEV2!", tenantProperties("dev2")));
         var identity = legacyIdentity();
