@@ -65,11 +65,11 @@ public class M2MTokenServiceImpl implements M2MTokenService {
         String clientId = tenant.credentialSubjectDidKey();
 
         Instant issueTime = Instant.now();
-        long iat = issueTime.toEpochMilli();
+        long iat = issueTime.getEpochSecond();
         long exp = issueTime.plus(
                 CLIENT_ASSERTION_EXPIRATION_TIME,
                 ChronoUnit.valueOf(CLIENT_ASSERTION_EXPIRATION_TIME_UNIT)
-        ).toEpochMilli();
+        ).getEpochSecond();
 
         String vpTokenJWTString = createVPTokenJWT(vcMachineString, clientId, iat, exp, signingKey);
 
