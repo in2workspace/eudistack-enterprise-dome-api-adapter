@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Fixed
+
+- **EUD-399 — `iat` y `exp` del `client_assertion` en segundos**: el `client_assertion` y la presentación que el adaptador envía al Verifier para obtener su token de sistema llevaban `iat`, `nbf` y `exp` en milisegundos, y un JWT los lleva en segundos (RFC 7519 §2, `NumericDate`). El Verifier con EUD-399 exige `exp - iat` de 5 minutos como máximo e `iat` no futuro, y rechazaría las de este adaptador. Hay que desplegar esta versión antes que ese Verifier.
+
 ## [0.1.0] - 2026-12-04
 
 ### Added
