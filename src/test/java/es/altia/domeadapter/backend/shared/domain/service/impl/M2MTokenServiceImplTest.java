@@ -1,5 +1,7 @@
 package es.altia.domeadapter.backend.shared.domain.service.impl;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nimbusds.jose.jwk.ECKey;
 import es.altia.domeadapter.backend.shared.domain.model.dto.VerifierOauth2AccessToken;
 import es.altia.domeadapter.backend.shared.domain.service.JWTService;
@@ -13,6 +15,7 @@ import reactor.test.StepVerifier;
 
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -102,6 +105,24 @@ class M2MTokenServiceImplTest {
         assertThat(payloads.getAllValues())
                 .anyMatch(p -> p.contains("https://verifier.dome-marketplace-dev2.org/verifier"))
                 .noneMatch(p -> p.contains("dome-marketplace-sbx"));
+    }
+
+    @Test
+    void getM2MToken_timeClaimsAreInSecondsWithATwoMinuteLifetime() throws Exception {
+        TenantSettingsRegistry registry = legacyRegistry();
+        long before = Instant.now().getEpochSecond();
+        service(registry, new CryptoComponent(registry)).getM2MToken().block();
+        long after = Instant.now().getEpochSecond();
+
+        ArgumentCaptor<String> payloads = ArgumentCaptor.forClass(String.class);
+        verify(jwtService, times(2)).generateJWT(payloads.capture(), any(ECKey.class));
+        ObjectMapper mapper = new ObjectMapper();
+        for (String payload : payloads.getAllValues()) {
+            JsonNode claims = mapper.readTree(payload);
+            long iat = claims.get("iat").asLong();
+            assertThat(iat).isBetween(before, after);
+            assertThat(claims.get("exp").asLong() - iat).isEqualTo(120);
+        }
     }
 
     @Test
