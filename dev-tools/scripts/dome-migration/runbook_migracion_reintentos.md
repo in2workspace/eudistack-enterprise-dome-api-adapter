@@ -5,7 +5,8 @@
 | **Origen** | Issuer legacy de DOME (`in2-issuer-core-api` v2) · tabla `issuer.procedure_retry` |
 | **Destino** | Adaptador DOME de EUDIStack (0.1.0 o superior, multi-tenant) · tabla `dome_adapter.procedure_retry`, filas del tenant de destino (`tenant_id`; DOME DEV2: `dome-dev2`) |
 | **Scripts** | `procedure-retry/00_export_source.sql` … `06_drop_staging.sql` (solo `psql`, 13 o superior) |
-| **Revisión** | 1.1 · 2026-12-04 — un solo adaptador para varios tenants: las filas llevan `tenant_id` y los scripts 02 a 05 piden `-v tenant` (EUD-392, P-14) |
+| **Revisión** | 1.2 · 2026-12-11 — comprobación y vaciado del destino con `empty_target.sql`; *keepalives* en la conexión |
+|  | 1.1 · 2026-12-04 — un solo adaptador para varios tenants: las filas llevan `tenant_id` y los scripts 02 a 05 piden `-v tenant` (EUD-392, P-14) |
 |  | 1.0 · 2026-12-03 — primera versión (EUD-392, DOME DEV2) |
 
 ---
@@ -30,6 +31,7 @@ El `payload` lleva todo lo necesario para repetir la entrega (`responseUri`, cre
 
 | Archivo | Dónde se ejecuta | Qué hace |
 |---|---|---|
+| `empty_target.sql` | BD del adaptador destino | Antes de todo: cuenta los reintentos del tenant y, con `-v confirm=yes`, los borra si son pruebas descartables (solo los de ese tenant) |
 | `00_export_source.sql` | BD del Issuer de origen (solo lectura) | Exporta `procedure_retry.csv` y muestra recuentos por estado |
 | `01_load_staging.sql` | BD del adaptador destino | Crea `migration_procedure_retry.procedure_retry_old`, carga el CSV y calcula `credential_id` y `problem` |
 | `02_validate.sql` | BD del adaptador destino (solo lectura) | Filas que no se migrarán y qué hará el adaptador con las demás |
@@ -48,7 +50,12 @@ El `payload` lleva todo lo necesario para repetir la entrega (`responseUri`, cre
 - [ ] Correos de aviso configurados en la instancia (`RETRY_LABEL_UPLOAD_CERTIFIER_EMAIL`, `RETRY_LABEL_UPLOAD_MARKETPLACE_EMAIL`).
 - [ ] Acordado con DOME el momento del corte y cómo se para el planificador del Issuer de origen (sección 4.1).
 - [ ] Avisados el certificador, el marketplace y QA de los correos que llegarán tras la migración (sección 6).
-- [ ] Acceso de lectura a la BD del Issuer de origen y de escritura a la del adaptador. Cadenas de conexión en `SOURCE_DATABASE_URL` y `TARGET_DATABASE_URL`.
+- [ ] Acceso de lectura a la BD del Issuer de origen y de escritura a la del adaptador. Cadenas de conexión en `SOURCE_DATABASE_URL` y `TARGET_DATABASE_URL`; en la del RDS, *keepalives* (`&keepalives=1&keepalives_idle=30&keepalives_interval=10&keepalives_count=3`), que corta las conexiones inactivas.
+- [ ] Sin reintentos del tenant en el destino:
+  ```bash
+  psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v tenant=dome-dev2 -f <ruta>/procedure-retry/empty_target.sql
+  ```
+  Si lo que hay son pruebas descartables, el mismo comando con `-v confirm=yes` las borra.
 
 ---
 
