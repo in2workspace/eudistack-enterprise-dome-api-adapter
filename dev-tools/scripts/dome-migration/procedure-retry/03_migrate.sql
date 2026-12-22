@@ -17,8 +17,8 @@
 --   tenant_id                                   -> el de -v tenant (adaptador 0.1.0 o superior, V3)
 --
 -- Omite las filas con problema (columna problem, ver 02_validate.sql) y las que ya existen
--- en el destino (mismo id, o misma credencial y acción en el mismo tenant). Registra los id migrados en
--- migration_procedure_retry.migrated, que usa 05_rollback.sql.
+-- en el destino (mismo id, o misma credencial y acción en el mismo tenant). Registra los id migrados, con
+-- su tenant, en migration_procedure_retry.migrated, que usa 05_rollback.sql.
 
 \if :{?only_pending}
 \set status_filter '''PENDING'''
@@ -38,8 +38,11 @@ LOCK TABLE dome_adapter.procedure_retry IN SHARE ROW EXCLUSIVE MODE;
 
 CREATE TABLE IF NOT EXISTS migration_procedure_retry.migrated (
     id          UUID PRIMARY KEY,
+    tenant_id   TEXT NOT NULL,
     migrated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Por si la tabla viene de una ejecución anterior a esta columna.
+ALTER TABLE migration_procedure_retry.migrated ADD COLUMN IF NOT EXISTS tenant_id TEXT;
 
 WITH inserted AS (
     INSERT INTO dome_adapter.procedure_retry
@@ -54,8 +57,8 @@ WITH inserted AS (
     ON CONFLICT DO NOTHING
     RETURNING id
 )
-INSERT INTO migration_procedure_retry.migrated (id)
-SELECT id FROM inserted
+INSERT INTO migration_procedure_retry.migrated (id, tenant_id)
+SELECT id, :'tenant' FROM inserted
 ON CONFLICT DO NOTHING;
 
 COMMIT;

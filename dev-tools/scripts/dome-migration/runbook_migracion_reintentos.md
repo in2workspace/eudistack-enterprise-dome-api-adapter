@@ -5,7 +5,8 @@
 | **Origen** | Issuer legacy del entorno de DOME que se migra (`in2-issuer-core-api` 2.2.23; SBX, DEV2, PRD…) · tabla `issuer.procedure_retry` |
 | **Destino** | Adaptador DOME de EUDIStack (0.1.0 o superior, multi-tenant) · tabla `dome_adapter.procedure_retry`, filas del tenant de destino (`tenant_id` = `<tenant>`; p. ej. `dome` para PRD de DOME, `dome-dev2` para DOME DEV2) |
 | **Scripts** | `procedure-retry/00_export_source.sql` … `06_drop_staging.sql` (solo `psql`, 13 o superior) |
-| **Revisión** | 1.3 · 2026-12-22 — genérico para cualquier entorno de DOME y tenant de destino (`-v tenant=<tenant>`); `empty_target.sql` solo cuenta: si el tenant ya tiene reintentos, la migración se detiene |
+| **Revisión** | 1.4 · 2026-12-23 — correcciones de la revisión: `migrated` guarda el tenant y el rollback ya no vacía el registro (se detiene si el tenant no coincide); reinicio del adaptador, que afecta a todos los tenants; no ensayar en local con el adaptador en marcha; causa conocida de `empty_target.sql` distinto de 0 en `dome` (V3) |
+|  | 1.3 · 2026-12-22 — genérico para cualquier entorno de DOME y tenant de destino (`-v tenant=<tenant>`); `empty_target.sql` solo cuenta: si el tenant ya tiene reintentos, la migración se detiene |
 |  | 1.2 · 2026-12-11 — comprobación del destino con `empty_target.sql`; *keepalives* en la conexión |
 |  | 1.1 · 2026-12-04 — un solo adaptador para varios tenants: las filas llevan `tenant_id` y los scripts 02 a 05 piden `-v tenant` (EUD-392, P-14) |
 |  | 1.0 · 2026-12-03 — primera versión (EUD-392, DOME DEV2) |
@@ -57,6 +58,9 @@ El `payload` lleva todo lo necesario para repetir la entrega (`responseUri`, cre
   psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v tenant=<tenant> -f <ruta>/procedure-retry/empty_target.sql
   ```
   Debe dar 0. **Si no es 0, la migración se detiene** y se investiga de dónde salen esas filas: estos scripts no vacían el destino.
+
+  **Causa conocida, tenant `dome`:** la migración `V3` del adaptador (0.1.0) asignó a `dome` (`APP_LEGACY_TENANT`, por defecto `dome`) todos los reintentos que ya tenía la instancia. Donde el adaptador ya atendía a `dome`, el recuento de `dome` puede no ser 0 aunque nadie haya migrado nada: son reintentos propios del adaptador de ese entorno. No se deshacen con el rollback de este runbook. Si se migra con ellos, lo deciden la DM y el Tech Lead (la importación se salta los que repiten credencial y acción).
+- [ ] **Ensayo en local: el adaptador local parado** (o sin el tenant en su configuración) mientras dure. Con él en marcha, a los 2 minutos reintentaría las entregas migradas contra el marketplace configurado y enviaría correos al usuario, al certificador y al marketplace.
 
 ---
 
@@ -137,6 +141,8 @@ psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v tenant=<tenant> -f <ruta>/proc
 
 El adaptador procesa los reintentos 2 minutos después de arrancar y después cada 12 horas. Para que la primera ejecución sea en un momento controlado (con el certificador y el marketplace avisados), reiniciar la instancia tras migrar; si no, se procesarán en su siguiente ejecución.
 
+**El reinicio afecta a todos los tenants:** una sola instancia atiende a todos los tenants de DOME del entorno. Según cómo se reinicie, `/vci` puede dejar de responder un momento para todos, y a los 2 minutos procesa los reintentos pendientes de todos, no solo los migrados. Hacerlo en un momento pactado y avisar a los demás tenants si hace falta.
+
 ---
 
 ## 5. Validación posterior
@@ -171,7 +177,7 @@ Lo normal es que no haya pendientes de más de 14 días: el Issuer de origen los
 psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v tenant=<tenant> -f <ruta>/procedure-retry/05_rollback.sql
 ```
 
-Borra solo las filas que migró `03_migrate.sql` (las de `migration_procedure_retry.migrated`); las que el adaptador creó por su cuenta no se tocan. Las entregas y los correos que el adaptador ya haya hecho no se deshacen. Si en el origen se cerraron los pendientes (sección 4.1), volver a abrirlos allí es decisión de DOME.
+Borra solo las filas que migró `03_migrate.sql` para ese tenant (las de `migration_procedure_retry.migrated`, que guarda el tenant de cada una); las que el adaptador creó por su cuenta no se tocan. Si `migrated` tiene filas de otro tenant, se detiene sin tocar nada: comprobar `-v tenant`. Solo quita del registro las filas que ha borrado, así que se puede repetir; `still_in_migrated` debe acabar en 0. Las entregas y los correos que el adaptador ya haya hecho no se deshacen. Si en el origen se cerraron los pendientes (sección 4.1), volver a abrirlos allí es decisión de DOME.
 
 ---
 

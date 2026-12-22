@@ -12,16 +12,34 @@
 DO $$ BEGIN RAISE EXCEPTION 'Falta -v tenant=<tenant> (por ejemplo, dome o dome-dev2)'; END $$;
 \endif
 
+-- migrated debe ser de este tenant. Con otro (o con filas sin tenant, de una ejecución anterior a la
+-- columna), se detiene sin tocar nada: borrar con el tenant equivocado no borraría nada, y antes vaciaba
+-- además el registro que permite deshacerlo.
+SELECT EXISTS (SELECT 1 FROM migration_procedure_retry.migrated
+                WHERE tenant_id IS DISTINCT FROM :'tenant') AS other_tenant \gset
+\if :other_tenant
+DO $$ BEGIN RAISE EXCEPTION 'migration_procedure_retry.migrated tiene filas de otro tenant o sin tenant: comprueba -v tenant'; END $$;
+\endif
+
 BEGIN;
 
-DELETE FROM dome_adapter.procedure_retry t
- USING migration_procedure_retry.migrated m
- WHERE t.id = m.id
-   AND t.tenant_id = :'tenant';
-
-TRUNCATE migration_procedure_retry.migrated;
+-- Solo salen del registro las filas que se han borrado de verdad: si algo falla o no coincide,
+-- el registro sigue ahí y el rollback se puede repetir.
+WITH deleted AS (
+    DELETE FROM dome_adapter.procedure_retry t
+     USING migration_procedure_retry.migrated m
+     WHERE t.id = m.id
+       AND t.tenant_id = :'tenant'
+       AND m.tenant_id = :'tenant'
+    RETURNING t.id
+)
+DELETE FROM migration_procedure_retry.migrated m
+ USING deleted d
+ WHERE m.id = d.id;
 
 COMMIT;
+
+SELECT COUNT(*) AS still_in_migrated FROM migration_procedure_retry.migrated;
 
 SELECT COUNT(*) AS still_in_target
   FROM dome_adapter.procedure_retry t
