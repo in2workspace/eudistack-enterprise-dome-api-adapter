@@ -1,7 +1,7 @@
 -- Paso 5 — Reconciliar staging y destino (solo lectura). Ejecutar justo después de
 -- 03_migrate.sql, antes de que el adaptador reintente nada (cambiaría estados e intentos).
 --
---   psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v tenant=dome-dev2 -f 04_reconcile.sql
+--   psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v tenant=<tenant> -f 04_reconcile.sql
 --
 -- 1. Por estado: origen, migradas y omitidas.
 -- 2. Diferencias en las filas migradas: debe ser 0.
@@ -9,7 +9,7 @@
 -- EUD-392: un solo adaptador atiende varios tenants; las filas se migran a uno (tenant_id).
 \if :{?tenant}
 \else
-DO $$ BEGIN RAISE EXCEPTION 'Falta -v tenant=<tenant> (por ejemplo, dome-dev2)'; END $$;
+DO $$ BEGIN RAISE EXCEPTION 'Falta -v tenant=<tenant> (por ejemplo, dome o dome-dev2)'; END $$;
 \endif
 
 -- 1. Por estado

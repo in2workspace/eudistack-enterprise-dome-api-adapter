@@ -1,6 +1,6 @@
 -- Paso 3 — Validar el staging antes de migrar (solo lectura).
 --
---   psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v tenant=dome-dev2 -f 02_validate.sql
+--   psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v tenant=<tenant> -f 02_validate.sql
 --
 -- 1. Filas que no se migrarán y por qué (lo calcula 01_load_staging.sql, más las que ya
 --    existen en el destino). Lo esperado es ninguna; si hay, decidir antes si se acepta
@@ -11,7 +11,7 @@
 -- EUD-392: un solo adaptador atiende varios tenants; las filas se migran a uno (tenant_id).
 \if :{?tenant}
 \else
-DO $$ BEGIN RAISE EXCEPTION 'Falta -v tenant=<tenant> (por ejemplo, dome-dev2)'; END $$;
+DO $$ BEGIN RAISE EXCEPTION 'Falta -v tenant=<tenant> (por ejemplo, dome o dome-dev2)'; END $$;
 \endif
 
 -- 1. Filas que no se migrarán (sin el payload: lleva correos y credenciales)

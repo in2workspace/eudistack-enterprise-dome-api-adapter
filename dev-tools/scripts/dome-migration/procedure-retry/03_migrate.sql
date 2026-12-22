@@ -1,7 +1,7 @@
 -- Paso 4 — Migrar del staging a dome_adapter.procedure_retry, en una sola transacción.
 --
---   psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v tenant=dome-dev2 -f 03_migrate.sql
---   psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v tenant=dome-dev2 -v only_pending=1 -f 03_migrate.sql
+--   psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v tenant=<tenant> -f 03_migrate.sql
+--   psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v tenant=<tenant> -v only_pending=1 -f 03_migrate.sql
 --
 -- Por defecto migra todas las filas válidas: las PENDING, que el adaptador seguirá
 -- reintentando, y las COMPLETED y RETRY_EXHAUSTED como historial. Con only_pending, solo
@@ -29,7 +29,7 @@
 -- EUD-392: un solo adaptador atiende varios tenants; las filas se migran a uno (tenant_id).
 \if :{?tenant}
 \else
-DO $$ BEGIN RAISE EXCEPTION 'Falta -v tenant=<tenant> (por ejemplo, dome-dev2)'; END $$;
+DO $$ BEGIN RAISE EXCEPTION 'Falta -v tenant=<tenant> (por ejemplo, dome o dome-dev2)'; END $$;
 \endif
 
 BEGIN;

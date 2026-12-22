@@ -1,6 +1,6 @@
 -- Paso 2 — Crear el staging en la BD del adaptador destino y cargar el CSV.
 --
--- Ejecutar contra la BD del adaptador destino (p. ej. la de dome-adapter-dev2) desde la
+-- Ejecutar contra la BD del adaptador destino (la del adaptador multi-tenant del entorno) desde la
 -- carpeta donde está el CSV:
 --   psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -f 01_load_staging.sql
 --

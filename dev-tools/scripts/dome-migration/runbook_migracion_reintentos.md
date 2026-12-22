@@ -2,10 +2,11 @@
 
 | Campo | Valor |
 |---|---|
-| **Origen** | Issuer legacy de DOME (`in2-issuer-core-api` v2) · tabla `issuer.procedure_retry` |
-| **Destino** | Adaptador DOME de EUDIStack (0.1.0 o superior, multi-tenant) · tabla `dome_adapter.procedure_retry`, filas del tenant de destino (`tenant_id`; DOME DEV2: `dome-dev2`) |
+| **Origen** | Issuer legacy del entorno de DOME que se migra (`in2-issuer-core-api` 2.2.23; SBX, DEV2, PRD…) · tabla `issuer.procedure_retry` |
+| **Destino** | Adaptador DOME de EUDIStack (0.1.0 o superior, multi-tenant) · tabla `dome_adapter.procedure_retry`, filas del tenant de destino (`tenant_id` = `<tenant>`; p. ej. `dome` para PRD de DOME, `dome-dev2` para DOME DEV2) |
 | **Scripts** | `procedure-retry/00_export_source.sql` … `06_drop_staging.sql` (solo `psql`, 13 o superior) |
-| **Revisión** | 1.2 · 2026-12-11 — comprobación y vaciado del destino con `empty_target.sql`; *keepalives* en la conexión |
+| **Revisión** | 1.3 · 2026-12-22 — genérico para cualquier entorno de DOME y tenant de destino (`-v tenant=<tenant>`); `empty_target.sql` solo cuenta: si el tenant ya tiene reintentos, la migración se detiene |
+|  | 1.2 · 2026-12-11 — comprobación del destino con `empty_target.sql`; *keepalives* en la conexión |
 |  | 1.1 · 2026-12-04 — un solo adaptador para varios tenants: las filas llevan `tenant_id` y los scripts 02 a 05 piden `-v tenant` (EUD-392, P-14) |
 |  | 1.0 · 2026-12-03 — primera versión (EUD-392, DOME DEV2) |
 
@@ -31,7 +32,7 @@ El `payload` lleva todo lo necesario para repetir la entrega (`responseUri`, cre
 
 | Archivo | Dónde se ejecuta | Qué hace |
 |---|---|---|
-| `empty_target.sql` | BD del adaptador destino | Antes de todo: cuenta los reintentos del tenant y, con `-v confirm=yes`, los borra si son pruebas descartables (solo los de ese tenant) |
+| `empty_target.sql` | BD del adaptador destino (solo lectura) | Antes de todo: cuenta los reintentos del tenant (solo los de ese tenant) |
 | `00_export_source.sql` | BD del Issuer de origen (solo lectura) | Exporta `procedure_retry.csv` y muestra recuentos por estado |
 | `01_load_staging.sql` | BD del adaptador destino | Crea `migration_procedure_retry.procedure_retry_old`, carga el CSV y calcula `credential_id` y `problem` |
 | `02_validate.sql` | BD del adaptador destino (solo lectura) | Filas que no se migrarán y qué hará el adaptador con las demás |
@@ -53,15 +54,15 @@ El `payload` lleva todo lo necesario para repetir la entrega (`responseUri`, cre
 - [ ] Acceso de lectura a la BD del Issuer de origen y de escritura a la del adaptador. Cadenas de conexión en `SOURCE_DATABASE_URL` y `TARGET_DATABASE_URL`; en la del RDS, *keepalives* (`&keepalives=1&keepalives_idle=30&keepalives_interval=10&keepalives_count=3`), que corta las conexiones inactivas.
 - [ ] Sin reintentos del tenant en el destino:
   ```bash
-  psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v tenant=dome-dev2 -f <ruta>/procedure-retry/empty_target.sql
+  psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v tenant=<tenant> -f <ruta>/procedure-retry/empty_target.sql
   ```
-  Si lo que hay son pruebas descartables, el mismo comando con `-v confirm=yes` las borra.
+  Debe dar 0. **Si no es 0, la migración se detiene** y se investiga de dónde salen esas filas: estos scripts no vacían el destino.
 
 ---
 
 ## 4. Paso a paso
 
-Todos los comandos se ejecutan desde la carpeta donde estará el CSV, con la ruta de los scripts (`<ruta>/procedure-retry/…`).
+Todos los comandos se ejecutan desde la carpeta donde estará el CSV, con la ruta de los scripts (`<ruta>/procedure-retry/…`). `<tenant>` es el tenant de destino (p. ej. `dome` o `dome-dev2`).
 
 ### 4.1 Parar los reintentos en el origen
 
@@ -98,7 +99,7 @@ Los recuentos por estado deben coincidir con los del paso 4.2. Re-ejecutable.
 ### 4.4 Validar
 
 ```bash
-psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v tenant=dome-dev2 -f <ruta>/procedure-retry/02_validate.sql
+psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v tenant=<tenant> -f <ruta>/procedure-retry/02_validate.sql
 ```
 
 1. **Filas que no se migrarán.** Lo esperado es ninguna. Motivos posibles:
@@ -117,7 +118,7 @@ psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v tenant=dome-dev2 -f <ruta>/pro
 ### 4.5 Migrar
 
 ```bash
-psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v tenant=dome-dev2 -f <ruta>/procedure-retry/03_migrate.sql
+psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v tenant=<tenant> -f <ruta>/procedure-retry/03_migrate.sql
 ```
 
 Una transacción. Por defecto migra los `PENDING` y, como historial, los `COMPLETED` y `RETRY_EXHAUSTED` (el adaptador no hace nada con ellos). Con `-v only_pending=1`, solo los `PENDING`. Re-ejecutable: lo que ya está en el destino se omite.
@@ -127,7 +128,7 @@ Una transacción. Por defecto migra los `PENDING` y, como historial, los `COMPLE
 Justo después de migrar, antes de que el adaptador reintente (cambiaría estados e intentos):
 
 ```bash
-psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v tenant=dome-dev2 -f <ruta>/procedure-retry/04_reconcile.sql
+psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v tenant=<tenant> -f <ruta>/procedure-retry/04_reconcile.sql
 ```
 
 `migrated` + `not_migrated` = `source` en cada estado; `not_migrated` debe coincidir con las filas del paso 4.4 (más el historial, si se usó `only_pending`). `mismatches` = 0.
@@ -167,7 +168,7 @@ Lo normal es que no haya pendientes de más de 14 días: el Issuer de origen los
 ## 7. Rollback
 
 ```bash
-psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v tenant=dome-dev2 -f <ruta>/procedure-retry/05_rollback.sql
+psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v tenant=<tenant> -f <ruta>/procedure-retry/05_rollback.sql
 ```
 
 Borra solo las filas que migró `03_migrate.sql` (las de `migration_procedure_retry.migrated`); las que el adaptador creó por su cuenta no se tocan. Las entregas y los correos que el adaptador ya haya hecho no se deshacen. Si en el origen se cerraron los pendientes (sección 4.1), volver a abrirlos allí es decisión de DOME.
@@ -180,6 +181,7 @@ Borra solo las filas que migró `03_migrate.sql` (las de `migration_procedure_re
 - Borrar `procedure_retry.csv`.
 
 ```
+[ ] 0. psql destino → empty_target.sql      <- 0; si no, detener e investigar
 [ ] 1. Parar reintentos en el origen (4.1)
 [ ] 2. psql origen  → 00_export_source.sql   <- CSV + recuentos
 [ ] 3. psql destino → 01_load_staging.sql    <- recuentos = paso 2

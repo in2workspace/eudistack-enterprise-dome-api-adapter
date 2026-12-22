@@ -1,6 +1,6 @@
 -- Rollback — Borrar del destino las filas que migró 03_migrate.sql (y solo esas).
 --
---   psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v tenant=dome-dev2 -f 05_rollback.sql
+--   psql "$TARGET_DATABASE_URL" -v ON_ERROR_STOP=1 -v tenant=<tenant> -f 05_rollback.sql
 --
 -- Usa migration_procedure_retry.migrated: no ejecutar 06_drop_staging.sql antes.
 -- Lo que el adaptador ya haya entregado o notificado no se deshace: borrar la fila solo
@@ -9,7 +9,7 @@
 -- EUD-392: un solo adaptador atiende varios tenants; las filas se migran a uno (tenant_id).
 \if :{?tenant}
 \else
-DO $$ BEGIN RAISE EXCEPTION 'Falta -v tenant=<tenant> (por ejemplo, dome-dev2)'; END $$;
+DO $$ BEGIN RAISE EXCEPTION 'Falta -v tenant=<tenant> (por ejemplo, dome o dome-dev2)'; END $$;
 \endif
 
 BEGIN;
